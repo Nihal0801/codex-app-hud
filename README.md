@@ -3,12 +3,12 @@
 A per-conversation **HUD inside the ChatGPT (Codex) macOS app**: context usage, remaining account quota, the conversation's Git worktree and **live branch** (dirty/detached indicators) — plus per-conversation **sticky-note todos**. Rendered over the Chrome DevTools Protocol into the app's own window; the official app is never modified.
 
 <p align="center">
-  <img src="docs/assets/hud-in-app.png" alt="The HUD living inside the Codex app window (app content blurred)" />
+  <img src="docs/assets/hud-full.png" alt="The HUD living inside the Codex app window (app content blurred)" />
 </p>
 <p align="center">
-  <img src="docs/assets/card.png" width="420" alt="The HUD card: context, quota, worktree, branch, sticky notes" />
+  <img src="docs/assets/hud-card.png" width="420" alt="The HUD card: context, quota, worktree, branch, sticky notes" />
   &nbsp;&nbsp;
-  <img src="docs/assets/minimized.png" width="96" alt="Minimized to a corner icon with an open-todo badge" />
+  <img src="docs/assets/hud-mini.png" width="96" alt="Minimized to a corner icon with an open-todo badge" />
 </p>
 
 > Same technique class as [Codex Dream Skin](https://github.com/Fei-Away/Codex-Dream-Skin): loopback-only CDP injection, signature intact, real interactive DOM (no fake overlay windows). Terminal user? See [codex-hud](https://github.com/fwyc0573/codex-hud) — a tmux HUD for the Codex **CLI**; this project is the HUD for the desktop **app**.

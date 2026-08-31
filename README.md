@@ -3,7 +3,7 @@
 A per-conversation **HUD inside the ChatGPT (Codex) macOS app**: context usage, remaining account quota, the conversation's Git worktree and **live branch** (dirty/detached indicators) — plus per-conversation **sticky-note todos**. Rendered over the Chrome DevTools Protocol into the app's own window; the official app is never modified.
 
 <p align="center">
-  <img src="docs/assets/full-window.png" alt="The HUD living inside the Codex app window (app content blurred)" />
+  <img src="docs/assets/hud-in-app.png" alt="The HUD living inside the Codex app window (app content blurred)" />
 </p>
 <p align="center">
   <img src="docs/assets/card.png" width="420" alt="The HUD card: context, quota, worktree, branch, sticky notes" />

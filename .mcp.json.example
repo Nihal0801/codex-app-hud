@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codex-app-hud": {
+      "command": "node",
+      "args": ["/absolute/path/to/codex-app-hud/src/mcp/index.mjs"]
+    }
+  }
+}

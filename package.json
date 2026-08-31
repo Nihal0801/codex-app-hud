@@ -1,0 +1,30 @@
+{
+  "name": "codex-app-hud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Per-conversation session card (worktree, live git branch, sticky-note todos) rendered inside the ChatGPT (Codex) macOS app via CDP injection",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "overlay": "node src/injector/inject.mjs --port 9223",
+    "overlay:auto": "node src/injector/inject.mjs --port auto",
+    "overlay:health": "node src/injector/inject.mjs --health",
+    "overlay:diagnose": "node src/injector/inject.mjs --port 9223 --diagnose",
+    "overlay:bind": "node src/injector/bind-worktrees.mjs",
+    "mcp": "node src/mcp/index.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  }
+}

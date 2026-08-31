@@ -1,0 +1,22 @@
+{
+  "name": "codex-pip-session-metadata",
+  "version": "0.1.0",
+  "description": "Per-conversation session metadata (title, worktree, branch) rendered in an MCP Apps PIP widget.",
+  "author": {
+    "name": "Mico"
+  },
+  "license": "MIT",
+  "keywords": ["codex", "mcp-apps", "pip", "git", "worktree"],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "PIP Session Metadata",
+    "shortDescription": "Shows this conversation's title, bound Git worktree, and current branch in a picture-in-picture panel.",
+    "longDescription": "A local Codex plugin that keeps each conversation's session metadata separate and renders its title, bound Git worktree, and current branch in an MCP Apps picture-in-picture widget.",
+    "developerName": "Mico",
+    "category": "Productivity"
+    ,"capabilities": ["Interactive", "Read"]
+    ,"defaultPrompt": [
+      "Show this conversation's worktree and branch in PIP."
+    ]
+  }
+}

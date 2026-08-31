@@ -1,0 +1,246 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #161d2b;
+    --fg: #e8ebf0;
+    --muted: #8b93a3;
+    --border: #273246;
+    --accent: #4b8bff;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #ffffff; --fg: #1a2130; --muted: #6b7280; --border: #e5e7eb;
+      --accent: #2563eb; --ok: #16a34a; --warn: #b45309;
+    }
+  }
+  html, body { margin: 0; padding: 0; background: transparent; }
+  body { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); }
+  .panel {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    min-width: 300px;
+    max-width: 420px;
+    overflow: hidden;
+  }
+  .header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 14px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+  .dot.stale { background: var(--warn); }
+  #title { font-weight: 600; font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .iconbtn {
+    flex: none; display: flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0; border: none; border-radius: 6px;
+    background: transparent; color: var(--muted); cursor: pointer;
+  }
+  .iconbtn:hover { color: var(--fg); background: var(--border); }
+  .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 14px;
+    border-top: 1px solid var(--border);
+  }
+  .row svg { flex: none; color: var(--muted); }
+  .row .label { color: var(--muted); flex: none; }
+  .row .value {
+    margin-left: auto; text-align: right; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px;
+  }
+  .row .value.plain { font-family: inherit; font-size: 13px; }
+  .dirty-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: 1px; }
+  .footer {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+  }
+  #status { color: var(--muted); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status.stale { color: var(--warn); }
+  .refresh {
+    margin-left: auto; flex: none;
+    display: inline-flex; align-items: center; gap: 6px;
+    font: inherit; font-size: 13px; color: var(--accent);
+    background: transparent; border: 1px solid var(--accent);
+    border-radius: 8px; padding: 5px 14px; cursor: pointer;
+  }
+  .refresh:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <div class="header">
+    <span class="dot" id="dot"></span>
+    <span id="title">Session</span>
+    <button class="iconbtn" id="pip" type="button" title="Open as picture-in-picture">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+    </button>
+  </div>
+  <div class="row">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+    <span class="label">Workspace</span>
+    <span class="value" id="workspace" title="">—</span>
+  </div>
+  <div class="row">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+    <span class="label">Git Branch</span>
+    <span class="value" id="branch" title="">—<span id="dirty" class="dirty-dot hidden"></span></span>
+  </div>
+  <div class="row">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    <span class="label">Latest Modified</span>
+    <span class="value plain" id="updated">—</span>
+  </div>
+  <div class="footer">
+    <span id="status">loading…</span>
+    <button class="refresh" id="refresh" type="button">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
+      Refresh
+    </button>
+  </div>
+</div>
+<script>
+(() => {
+  const POLL_MS = 4000;
+  const api = window.openai;
+  const el = (id) => document.getElementById(id);
+
+  let conversationKey = null;
+  let lastVersion = null;
+  let timer = null;
+  let modeNote = "";
+
+  // Identity is server-resolved; the widget only carries the key it saw in
+  // tool output as a fallback argument. widgetState is a cache, never authority.
+  function initialKey() {
+    const out = api?.toolOutput;
+    if (out && typeof out.conversationKey === "string" && out.conversationKey) return out.conversationKey;
+    const st = api?.widgetState;
+    if (st && typeof st.cachedKey === "string" && st.cachedKey) return st.cachedKey;
+    return null;
+  }
+
+  function cacheUiState() {
+    try {
+      api?.setWidgetState?.({ cachedKey: conversationKey, schemaVersion: 1 });
+    } catch (_) { /* cache only; identity survives without it */ }
+  }
+
+  function setStatus(text, stale) {
+    const mode = api?.displayMode ?? "?";
+    const node = el("status");
+    node.textContent = "mode: " + mode + (modeNote ? " · " + modeNote : "") + (text ? " · " + text : "");
+    node.classList.toggle("stale", Boolean(stale));
+    el("dot").classList.toggle("stale", Boolean(stale));
+  }
+
+  function render(view) {
+    if (!view) return;
+    if (view.state === "uninitialized") {
+      el("title").textContent = "Session not initialized";
+      el("workspace").textContent = "—";
+      el("branch").firstChild.textContent = "—";
+      el("dirty").classList.add("hidden");
+      el("updated").textContent = "—";
+      setStatus("ask the assistant to run init_session", true);
+      return;
+    }
+    if (view.version != null && view.version === lastVersion) return; // skip DOM work
+    lastVersion = view.version ?? null;
+    if (view.conversationKey) conversationKey = view.conversationKey;
+
+    el("title").textContent = view.title || "Untitled session";
+    const wt = view.worktree;
+    const branchText = el("branch").firstChild;
+    if (!wt || wt.state === "unbound") {
+      el("workspace").textContent = "not bound";
+      el("workspace").title = "";
+      branchText.textContent = "—";
+      el("dirty").classList.add("hidden");
+    } else if (wt.state === "unavailable") {
+      el("workspace").textContent = wt.label || wt.path;
+      el("workspace").title = wt.path;
+      branchText.textContent = "unavailable" + (wt.reason ? " — " + wt.reason : "");
+      el("dirty").classList.add("hidden");
+    } else {
+      el("workspace").textContent = wt.label || wt.path;
+      el("workspace").title = wt.path;
+      branchText.textContent = wt.branch || "Unknown branch";
+      el("branch").title = (wt.branch || "") + (wt.isDirty ? " (dirty)" : "");
+      el("dirty").classList.toggle("hidden", !wt.isDirty);
+    }
+    el("updated").textContent = view.updatedAt
+      ? new Date(view.updatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+      : "—";
+    setStatus("v" + (view.version ?? "?"), false);
+    cacheUiState();
+  }
+
+  async function poll() {
+    if (!api?.callTool) {
+      setStatus("host bridge unavailable", true);
+      return;
+    }
+    try {
+      const result = await api.callTool("get_session_view", conversationKey ? { conversationKey } : {});
+      render(result?.structuredContent ?? result);
+    } catch (err) {
+      // Keep the last snapshot on screen, mark it stale.
+      setStatus("stale — last update kept (" + (err?.message || "call failed") + ")", true);
+    }
+  }
+
+  function start() {
+    conversationKey = initialKey();
+    render(api?.toolOutput); // immediate paint from the mounting tool call
+    poll();
+    timer = setInterval(poll, POLL_MS);
+  }
+
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+  }
+
+  // PIP experiment: hosts often grant display-mode changes only inside a real
+  // user gesture, so retry the request from a click and surface the verdict.
+  async function requestPip(origin) {
+    if (!api?.requestDisplayMode) {
+      modeNote = "no requestDisplayMode";
+      setStatus("", false);
+      return;
+    }
+    try {
+      const result = await api.requestDisplayMode({ mode: "pip" });
+      modeNote = origin + " → " + (result?.mode ?? "granted?");
+    } catch (err) {
+      modeNote = origin + " rejected: " + (err?.message || "error");
+    }
+    setStatus("", false);
+  }
+
+  el("pip").addEventListener("click", () => requestPip("click"));
+  el("refresh").addEventListener("click", () => { lastVersion = null; poll(); });
+  window.addEventListener("openai:set_globals", () => setStatus("", false));
+  window.addEventListener("pagehide", stop);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stop();
+    else if (!timer) { timer = setInterval(poll, POLL_MS); poll(); }
+  });
+
+  // L0 -> L1 degradation: a rejected mount-time PIP request leaves the inline
+  // card; the header button retries from a user gesture.
+  requestPip("mount");
+
+  start();
+})();
+</script>
+</body>
+</html>

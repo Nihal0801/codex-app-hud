@@ -6,7 +6,7 @@
 // textContent only, never innerHTML.
 
 const ID = "cbt-overlay";
-const STRUCT = "27"; // bump when the inner DOM structure changes, to force a rebuild
+const STRUCT = "28"; // bump when the inner DOM structure changes, to force a rebuild
 const C = { bg: "#161d2b", fg: "#e8ebf0", muted: "#8b93a3", border: "#273246", accent: "#4b8bff", ok: "#22c55e", warn: "#f59e0b", err: "#ef4444" };
 
 let root = document.getElementById(ID);
@@ -635,5 +635,9 @@ if (root.dataset.fp !== fp) {
     const draft = nListEl.querySelector('[data-draft="1"]');
     nListEl.replaceChildren(...(draft ? [draft] : []), ...notes.map((n) => root.__cbtBuildNote(n)));
   }
-  nListEl.style.display = showSection && nListEl.childElementCount ? "flex" : "none";
+  const listVisible = showSection && nListEl.childElementCount > 0;
+  nListEl.style.display = listVisible ? "flex" : "none";
+  // with no note list below, the header is the card's last row — give it real
+  // bottom padding so the card doesn't end cramped
+  nHeadEl.style.paddingBottom = listVisible ? "4px" : "12px";
 }

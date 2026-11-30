@@ -6,33 +6,50 @@ set -euo pipefail
 
 PORT="${1:-9223}"
 APP="/Applications/ChatGPT.app"
+APP_PATTERN='^/Applications/ChatGPT\.app/Contents/MacOS/ChatGPT([[:space:]]+-|[[:space:]]*$)'
+
+if [[ ! "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PORT > 65535 )); then
+  echo "error: invalid HUD port" >&2
+  exit 1
+fi
 
 if [ ! -d "$APP" ]; then
   echo "error: $APP not found" >&2
   exit 1
 fi
 
-if pgrep -f "ChatGPT" >/dev/null 2>&1; then
+if /usr/bin/pgrep -f "$APP_PATTERN" >/dev/null 2>&1; then
+  if /usr/bin/pgrep -f "^/Applications/ChatGPT\.app/Contents/MacOS/ChatGPT .*--remote-debugging-port=$PORT([[:space:]]|$)" >/dev/null 2>&1; then
+    echo "ChatGPT already has the HUD launch flag"
+    exit 0
+  fi
+  if /usr/sbin/lsof -nP -a -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "warning: HUD port already occupied; leaving ChatGPT running" >&2
+    exit 1
+  fi
   echo "quitting ChatGPT app…"
-  osascript -e 'quit app id "com.openai.codex"' 2>/dev/null || true
+  /usr/bin/osascript -e 'with timeout of 8 seconds' -e 'quit app id "com.openai.codex"' -e 'end timeout' 2>/dev/null || true
   for _ in $(seq 1 10); do
-    pgrep -f "ChatGPT.app" >/dev/null 2>&1 || break
+    /usr/bin/pgrep -f "$APP_PATTERN" >/dev/null 2>&1 || break
     sleep 0.5
   done
   # A singleton relaunch will hand the debug flag to a surviving instance, so
   # make sure every process is really gone before we launch.
-  if pgrep -f "ChatGPT.app" >/dev/null 2>&1; then
-    echo "force-killing remaining processes…"
-    pkill -9 -f "ChatGPT" 2>/dev/null || true
-    sleep 2
+  if /usr/bin/pgrep -f "$APP_PATTERN" >/dev/null 2>&1; then
+    echo "warning: ChatGPT did not quit cleanly; leaving it running" >&2
+    exit 1
   fi
 fi
 
+if /usr/sbin/lsof -nP -a -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "warning: HUD port already occupied; leaving it alone" >&2
+  exit 1
+fi
 echo "launching with --remote-debugging-port=$PORT"
-open -a "$APP" --args --remote-debugging-port="$PORT"
+/usr/bin/open -a "$APP" --args --remote-debugging-address=127.0.0.1 --remote-debugging-port="$PORT"
 
 for _ in $(seq 1 20); do
-  if curl -s -m 1 "http://127.0.0.1:$PORT/json/list" >/dev/null 2>&1; then
+  if /usr/bin/curl -fsS -m 1 --noproxy '*' "http://127.0.0.1:$PORT/json/list" >/dev/null 2>&1; then
     echo "CDP is up on 127.0.0.1:$PORT"
     exit 0
   fi

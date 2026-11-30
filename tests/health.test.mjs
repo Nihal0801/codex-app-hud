@@ -1,6 +1,8 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import {
+  ACTIVE_THREAD_EXPR,
   CODEX_ROW_SEP,
   classifyHealth,
   parseDebugPort,
@@ -9,6 +11,28 @@ import {
   workspaceLabel,
 } from "../src/injector/inject.mjs";
 import { classifyBindingConfidence } from "../src/injector/bind-worktrees.mjs";
+
+describe("active chat probe", () => {
+  it("uses the chat label when sidebar status text is also present", () => {
+    const row = {
+      textContent: "Inspect HUD timerWorking nowMore actions",
+      getAttribute: name => ({
+        "aria-label": "Inspect HUD timer",
+        "data-app-action-sidebar-thread-id": "local:client-new-thread:temporary-id",
+      })[name],
+    };
+    const probe = runInNewContext(ACTIVE_THREAD_EXPR, {
+      document: {
+        querySelector: selector => selector.startsWith("[data-app-action-sidebar-thread-id]") ? row : null,
+        querySelectorAll: () => [],
+      },
+      location: { pathname: "/index.html", search: "", hash: "" },
+      URLSearchParams,
+    });
+
+    expect(probe).toMatchObject({ isNew: true, activeTitle: "Inspect HUD timer" });
+  });
+});
 
 describe("classifyHealth", () => {
   it("healthy when the selector finds threads and an active one", () => {

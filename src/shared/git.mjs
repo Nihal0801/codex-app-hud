@@ -8,7 +8,8 @@ const DEFAULT_TTL_MS = 3000;
 const cache = new Map();
 
 async function git(worktreePath, args) {
-  const { stdout } = await run("git", ["-C", worktreePath, ...args], { timeout: 4000 });
+  const { stdout } = await run("git", ["--no-optional-locks", "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null", "-C", worktreePath, ...args], { timeout: 4000 });
   return stdout.trim();
 }
 
@@ -22,6 +23,7 @@ export async function readGitSnapshot(worktreePath, { ttlMs = DEFAULT_TTL_MS, no
   const hit = cache.get(worktreePath);
   if (hit && now() - hit.at < ttlMs) return hit.snapshot;
   const snapshot = await readUncached(worktreePath);
+  if (cache.size >= 40) cache.delete(cache.keys().next().value);
   cache.set(worktreePath, { at: now(), snapshot });
   return snapshot;
 }

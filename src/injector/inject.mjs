@@ -16,6 +16,8 @@ import { clearGitCache, readGitSnapshot } from "../shared/git.mjs";
 import { MAX_NOTE_TEXT, NotesStore } from "../shared/notes.mjs";
 import { RolloutTailer } from "./rollout-tail.mjs";
 import { readPluginInventory, SessionActivity } from "./session-activity.mjs";
+import { allowedTarget, displayState, inspectListener, macMetrics, needsDebuggerRestart, recentUsage, repositoryDetails } from "./center-data.mjs";
+import { redactLog } from "./hud-log.mjs";
 
 const args = process.argv.slice(2);
 // --port <n>    fixed CDP port (default 9223)
@@ -31,10 +33,11 @@ const POLL = args.includes("--poll"); // force the old fixed-interval polling mo
 const AUTO_RELAUNCH = args.includes("--auto-relaunch"); // watchdog: re-flag a flagless app instance
 const TICK_MS = 3000; // poll interval when --poll
 const BACKSTOP_MS = 30000; // event mode: rare safety refresh to self-heal missed events
+const RECONNECT_MS = 2000; // only while the automatic watchdog is disconnected
 const WATCH_DEBOUNCE_MS = 150;
 
 const here = dirname(fileURLToPath(import.meta.url));
-const overlaySource = readFileSync(join(here, "overlay.js"), "utf8");
+const overlaySource = ["center-ui.js", "overlay.js"].map(file => readFileSync(join(here, file), "utf8")).join("\n");
 import { dataDir, healthPath, migrateLegacyData, notesPath, storePath } from "../shared/paths.mjs";
 
 migrateLegacyData(); // must run before anything creates the new data dir
@@ -100,6 +103,7 @@ function updateHealth(pageStates) {
           updatedAt: new Date().toISOString(),
           selector: '[data-app-action-sidebar-thread-id][aria-current="page"]',
           hud: relevant.find(page => page.hud?.attached)?.hud ?? null,
+          debugger: debugCheck.state,
           hints: agg === "broken" ? hints : undefined,
         },
         null,
@@ -255,8 +259,10 @@ function agentRun(path) {
     const count = readSync(fd, buffer, 0, length, info.size - length);
     const activity = new SessionActivity();
     activity.recordLines(buffer.subarray(0, count).toString("utf8").split("\n").slice(info.size > length ? 1 : 0, -1));
-    const { working, lastDurationMs } = activity.snapshot();
-    const run = { working, lastDurationMs };
+    const { working, lastDurationMs, usage, events, turnReport } = activity.snapshot();
+    const run = { working, lastDurationMs, tokens: usage.conversation, turnReport,
+      events: events.slice(-12).map(({ label, kind, status, command, output, durationMs, time }) =>
+        ({ label, kind, status, command: command?.slice(0, 1500), output: output?.slice(0, 3500), durationMs, time })) };
     if (childSessions.size >= 60) childSessions.delete(childSessions.keys().next().value);
     childSessions.set(path, { mtime: info.mtimeMs, size: info.size, run });
     return run;
@@ -267,7 +273,7 @@ function agentRun(path) {
   }
 }
 
-function agentsForHud(threadId) {
+function agentsForHud(threadId, includeDetails) {
   if (!threadId || !/^[\w-]{1,80}$/.test(threadId)) return [];
   const cached = agentLists.get(threadId);
   let rows = cached?.rows;
@@ -275,7 +281,7 @@ function agentsForHud(threadId) {
     try {
       const output = execFileSync("sqlite3", ["-readonly", "-json", `file:${CODEX_STATE_DB}?mode=ro`, `
         SELECT e.child_thread_id AS id, e.status, t.agent_nickname AS name, t.agent_role AS role,
-               t.rollout_path AS path
+               t.rollout_path AS path, t.model, t.reasoning_effort AS effort, t.created_at_ms AS created
         FROM thread_spawn_edges e LEFT JOIN threads t ON t.id = e.child_thread_id
         WHERE e.parent_thread_id = '${threadId}'
         ORDER BY t.updated_at_ms DESC LIMIT 20;`], { encoding: "utf8", timeout: 1000 });
@@ -284,7 +290,10 @@ function agentsForHud(threadId) {
     if (agentLists.size >= 24) agentLists.delete(agentLists.keys().next().value);
     agentLists.set(threadId, { rows, until: Date.now() + 5000 });
   }
-  return rows.map(({ path, ...agent }) => ({ ...agent, ...agentRun(path) }));
+  return rows.map(({ path, ...agent }) => {
+    const { events, turnReport, tokens, ...state } = agentRun(path);
+    return includeDetails ? { ...agent, ...state, events, turnReport, tokens } : { ...agent, ...state };
+  });
 }
 
 function liveCwdFor(threadId) {
@@ -334,7 +343,7 @@ function armRolloutTail(threadId) {
       scheduleRender("rollout-tokens");
     },
     onLines: (lines, options) => {
-      entry.activity.recordLines(lines);
+      entry.activity.recordLines(lines, options);
       entry.historyLimited ||= Boolean(options?.historyLimited);
       scheduleRender("rollout-activity");
     },
@@ -458,6 +467,9 @@ export function parseAppThreadRoute(location) {
   return path?.match(/^\/local\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/?$/i)?.[1] ?? null;
 }
 
+const APP_RENDERER = `location.protocol === "app:" && location.hostname === "-" &&
+  ["/index.html", "/detached-window.html"].includes(location.pathname)`;
+
 // Saved local conversations can be open even when absent from the sidebar.
 // Prefer the route ID and fall back to the selected sidebar row.
 //
@@ -466,7 +478,7 @@ export function parseAppThreadRoute(location) {
 // conversation selected" — see classifyHealth().  DOM_PROBES lists redundant
 // selectors: if the primary attribute disappears we can spot a likely
 // replacement and report it instead of failing silently.
-const ACTIVE_THREAD_EXPR = `(() => {
+export const ACTIVE_THREAD_EXPR = `(() => {
   const primary = '[data-app-action-sidebar-thread-id]';
   const threadNodes = document.querySelectorAll(primary);
   const active = document.querySelector(primary + '[aria-current="page"]');
@@ -484,9 +496,10 @@ const ACTIVE_THREAD_EXPR = `(() => {
     dataThreadAny: document.querySelectorAll('[data-thread-id],[data-conversation-id]').length,
   };
   const hasNav = !!document.querySelector('nav, [role="navigation"], aside');
-  // The active row's visible title — used to resolve conversations whose DOM id
-  // is a session-local client-new-thread id (no on-disk mapping to the server id).
-  const activeTitle = active ? (active.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80) : null;
+  // The row label is the chat title. Its text also includes status and action
+  // labels, which break the exact SQLite name lookup for client-new-thread IDs.
+  const activeTitle = active?.getAttribute('aria-label')?.trim()
+    || active?.textContent?.trim().replace(/\\s+/g, ' ').slice(0, 80) || null;
   return { primaryCount: threadNodes.length, activeFound: !!active, routeThread, threadId, isNew, activeTitle, hasNav, alt };
 })()`;
 
@@ -526,11 +539,12 @@ export function classifyHealth(info) {
 // --- minimal CDP client ------------------------------------------------------
 
 async function listPages() {
-  const res = await fetch(`http://127.0.0.1:${PORT}/json/list`);
+  const res = await fetch(`http://127.0.0.1:${PORT}/json/list`, {
+    redirect: "error", signal: AbortSignal.timeout(2500),
+  });
+  if (!res.ok) throw new Error("Local debugger endpoint unavailable");
   const targets = await res.json();
-  return targets.filter(
-    (t) => t.type === "page" && t.webSocketDebuggerUrl && !/devtools|sandbox|mcp_app/i.test(t.url ?? ""),
-  );
+  return Array.isArray(targets) ? targets.filter(target => allowedTarget(target, PORT)) : [];
 }
 
 function connect(wsUrl) {
@@ -539,20 +553,39 @@ function connect(wsUrl) {
     let nextId = 1;
     const pending = new Map();
     const listeners = new Set(); // event handlers: (method, params) => void
-    ws.onopen = () =>
+    const connectTimeout = setTimeout(() => { ws.close(); reject(new Error("Local debugger connection timed out")); }, 3000);
+    const clearPending = () => {
+      clearTimeout(connectTimeout);
+      for (const p of pending.values()) {
+        clearTimeout(p.timeout);
+        p.rej2(new Error("Local debugger disconnected"));
+      }
+      pending.clear();
+      listeners.clear();
+    };
+    ws.addEventListener("close", clearPending);
+    ws.onopen = () => {
+      clearTimeout(connectTimeout);
       resolve({
         ws,
         call(method, params = {}) {
           return new Promise((res2, rej2) => {
             const id = nextId++;
-            pending.set(id, { res2, rej2 });
-            ws.send(JSON.stringify({ id, method, params }));
+            if (ws.readyState !== WebSocket.OPEN) return rej2(new Error("Local debugger disconnected"));
+            const timeout = setTimeout(() => {
+              pending.delete(id);
+              rej2(new Error("Local debugger request timed out"));
+            }, 3000);
+            pending.set(id, { res2, rej2, timeout });
+            try { ws.send(JSON.stringify({ id, method, params })); }
+            catch (error) { clearTimeout(timeout); pending.delete(id); rej2(error); }
           });
         },
         onEvent(fn) {
           listeners.add(fn);
         },
       });
+    };
     ws.onerror = (e) => reject(new Error(`ws error: ${e.message ?? "unknown"}`));
     ws.onmessage = (event) => {
       try {
@@ -561,6 +594,7 @@ function connect(wsUrl) {
           const p = pending.get(msg.id);
           if (!p) return;
           pending.delete(msg.id);
+            clearTimeout(p.timeout);
           msg.error ? p.rej2(new Error(msg.error.message)) : p.res2(msg.result);
         } else if (msg.method) {
           for (const fn of listeners) fn(msg.method, msg.params);
@@ -575,7 +609,7 @@ function connect(wsUrl) {
 // active thread id to Node through the CDP binding whenever the sidebar's
 // aria-current selection changes. Replaces polling for conversation switches.
 const OBSERVER_BOOTSTRAP = `(() => {
-  if (window.__cbtObserverVersion === 2) return;
+  if (!(${APP_RENDERER}) || window.__cbtObserverVersion === 3) return;
   window.__cbtObserver?.disconnect();
   const routeOf = ${parseAppThreadRoute.toString()};
   const read = () => {
@@ -593,7 +627,7 @@ const OBSERVER_BOOTSTRAP = `(() => {
   const obs = new MutationObserver(() => fire());
   obs.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['aria-current'], childList: true });
   window.__cbtObserver = obs;
-  window.__cbtObserverVersion = 2;
+  window.__cbtObserverVersion = 3;
   window.addEventListener('popstate', fire);
   window.addEventListener('hashchange', fire);
   fire();
@@ -604,17 +638,17 @@ const OBSERVER_BOOTSTRAP = `(() => {
 // to lose it: the user launches the app normally (Dock) after quitting it, or
 // the app relaunches itself after an auto-update. With --auto-relaunch the
 // daemon detects "app running but CDP unreachable" and re-launches it flagged
-// via launch-codex.sh — sustained for RELAUNCH_AFTER_MS first (never kill an
-// app that is merely still booting), and at most once per RELAUNCH_COOLDOWN_MS.
-const RELAUNCH_AFTER_MS = 60_000;
+// via launch-codex.sh after a grace period. A failed recovery has a cooldown.
+const RELAUNCH_AFTER_MS = 4_000;
 const RELAUNCH_COOLDOWN_MS = 5 * 60_000;
 let cdpDownSince = null;
 let lastRelaunchAt = 0;
 
-function appIsRunning() {
+function officialAppNeedsDebugger(listener) {
+  if (listener !== "No listener") return false;
   try {
-    execFileSync("pgrep", ["-f", "ChatGPT.app"], { stdio: "pipe" });
-    return true;
+    const list = execFileSync("/bin/ps", ["-ax", "-o", "command="], { encoding: "utf8", timeout: 1500 });
+    return needsDebuggerRestart(list, listener);
   } catch {
     return false;
   }
@@ -641,27 +675,47 @@ function detectPort() {
   }
 }
 
-function maybeAutoRelaunch() {
+function maybeAutoRelaunch(listener, port) {
   if (!AUTO_RELAUNCH) return;
-  if (!appIsRunning()) { cdpDownSince = null; return; } // user quit on purpose — never launch for them
+  if (!officialAppNeedsDebugger(listener)) { cdpDownSince = null; return; }
   const now = Date.now();
   if (!cdpDownSince) { cdpDownSince = now; return; }
   if (now - cdpDownSince < RELAUNCH_AFTER_MS) return;
   if (now - lastRelaunchAt < RELAUNCH_COOLDOWN_MS) return;
   lastRelaunchAt = now;
-  // in auto mode there is no port yet — relaunch onto our default
-  const port = PORT ?? DEFAULT_PORT;
   console.error(`[watchdog] app is running without the CDP flag — relaunching with launch-codex.sh ${port}`);
   execFile(join(here, "..", "..", "scripts", "launch-codex.sh"), [String(port)], (err) => {
-    if (err) console.error(`[watchdog] relaunch failed: ${err.message}`);
+    if (err) {
+      console.error(`[watchdog] relaunch failed: ${err.message}`);
+      return;
+    }
+    debugCheck.at = 0;
+    scheduleRender("app-restarted");
   });
 }
 
 // --- main loop ---------------------------------------------------------------
 
 const clients = new Map(); // target id -> {call, ws}
+let debugCheck = { at: 0, port: null, state: "Unavailable" };
+let nextDebugCheck;
+async function verifyDebugger() {
+  const maxAge = debugCheck.state === "No listener" ? RECONNECT_MS : BACKSTOP_MS;
+  if (debugCheck.port !== PORT || Date.now() - debugCheck.at >= maxAge) {
+    const port = PORT;
+    nextDebugCheck ??= inspectListener(port).finally(() => { nextDebugCheck = null; });
+    debugCheck = { at: Date.now(), port, state: await nextDebugCheck };
+  }
+  return debugCheck.port === PORT && debugCheck.state === "Loopback only";
+}
 
-async function ensureClients() {
+let targetsInFlight;
+function ensureClients() {
+  targetsInFlight ??= refreshClients().finally(() => { targetsInFlight = null; });
+  return targetsInFlight;
+}
+
+async function refreshClients() {
   // --port auto: latch onto whatever flagged instance exists, whoever launched
   // it — coexists with other CDP tools (e.g. a skin injector) instead of
   // fighting them over a fixed port.
@@ -669,16 +723,25 @@ async function ensureClients() {
     PORT = detectPort();
     if (PORT == null) {
       console.error(`[inject] --port auto: no flagged ChatGPT process found — waiting`);
-      maybeAutoRelaunch();
+      if (AUTO_RELAUNCH) maybeAutoRelaunch(await inspectListener(DEFAULT_PORT), DEFAULT_PORT);
       return [];
     }
     console.error(`[inject] --port auto: detected CDP port ${PORT}`);
   }
   let pages;
   try {
+    if (!await verifyDebugger()) {
+      for (const client of clients.values()) client.ws.close();
+      clients.clear();
+      if (debugCheck.state === "Unexpected listener") console.error("[inject] refused debugger listener outside loopback");
+      maybeAutoRelaunch(debugCheck.state, PORT);
+      return [];
+    }
     pages = await listPages();
     cdpDownSince = null; // CDP reachable
+    lastRelaunchAt = 0; // a separate manual quit can recover immediately
   } catch {
+    debugCheck.at = 0;
     // auto mode: the owning tool may have relaunched the app on a NEW port
     if (PORT_AUTO) {
       const p = detectPort();
@@ -689,17 +752,27 @@ async function ensureClients() {
       }
     }
     console.error(`[inject] CDP not reachable on :${PORT} — run scripts/launch-codex.sh first`);
-    maybeAutoRelaunch();
     return [];
+  }
+  const present = new Set(pages.map(page => page.id));
+  for (const [id, client] of clients) {
+    if (!present.has(id)) { client.ws.close(); clients.delete(id); }
   }
   for (const page of pages) {
     if (clients.has(page.id)) continue;
     try {
       const client = await connect(page.webSocketDebuggerUrl);
-      client.ws.onclose = () => clients.delete(page.id);
+      client.ws.onclose = () => {
+        if (clients.get(page.id) !== client) return;
+        clients.delete(page.id);
+        if (!clients.size && AUTO_RELAUNCH && !ONCE) {
+          debugCheck.at = 0;
+          scheduleRender("debugger-disconnected");
+        }
+      };
       clients.set(page.id, client);
       await armEvents(client); // bindings arm in both modes; the observer only in event mode
-      console.error(`[inject] attached: ${(page.title || page.url).slice(0, 80)}`);
+      console.error("[inject] attached to a Codex renderer");
     } catch (err) {
       console.error(`[inject] attach failed for ${page.id}: ${err.message}`);
     }
@@ -713,15 +786,27 @@ async function ensureClients() {
 // back silently — if any of this fails, the backstop poll still refreshes.
 async function armEvents(client) {
   try {
+    const appContexts = new Set();
+    client.appContexts = appContexts;
     client.onEvent((method, params) => {
+      if (method === "Runtime.executionContextCreated") {
+        const context = params?.context;
+        if (context?.origin === "app://-" && context.auxData?.isDefault !== false) appContexts.add(context.id);
+        return;
+      }
+      if (method === "Runtime.executionContextDestroyed") { appContexts.delete(params?.executionContextId); return; }
+      if (method === "Runtime.executionContextsCleared") { appContexts.clear(); return; }
       if (method !== "Runtime.bindingCalled") return;
+      if (!appContexts.has(params?.executionContextId)) return;
       if (params?.name === "cbtNotify") {
         // manual refresh from the overlay (dot click): bypass the git TTL cache
         if (params?.payload === "cbt:refresh") clearGitCache();
+        const section = params?.payload?.match(/^cbt:section:(overview|usage|history|files|agents|plugins|health|settings|closed)$/)?.[1];
+        if (section) client.centerSection = section;
         renderPage(client).then((h) => updateHealth([h])).catch(() => {});
       } else if (params?.name === "cbtNote") {
         const op = validateNoteOp(params?.payload);
-        if (!op) return;
+        if (!op || op.key !== client.centerThreadKey) return;
         applyNoteOp(op);
         // repaint this page immediately; other windows follow via the notes.json watch
         renderPage(client).then((h) => updateHealth([h])).catch(() => {});
@@ -741,6 +826,48 @@ async function armEvents(client) {
   }
 }
 
+const panelCache = new Map();
+async function cachedPanel(key, ttl, load) {
+  const entry = panelCache.get(key);
+  if (entry && Date.now() - entry.at < ttl) return entry.value;
+  const value = Promise.resolve().then(load).catch(() => null);
+  if (panelCache.size >= 14) panelCache.delete(panelCache.keys().next().value);
+  panelCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+function readCenterRows() {
+  const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const output = execFileSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${CODEX_STATE_DB}?mode=ro`, `
+    SELECT t.id, coalesce(nullif(t.name,''),nullif(t.title,''),'Untitled chat') AS title,
+        coalesce(nullif(p.name,''), nullif(t.cwd,''), 'No project') AS project, t.rollout_path AS path
+    FROM threads t LEFT JOIN projects p ON p.id=t.project_id
+    WHERE t.updated_at_ms >= ${since} AND t.rollout_path LIKE '%.jsonl'
+    ORDER BY t.updated_at_ms DESC LIMIT 41;`], { encoding: "utf8", timeout: 1200 });
+  return output.trim() ? JSON.parse(output) : [];
+}
+
+const startCpu = process.cpuUsage();
+const startWall = performance.now();
+async function enrichCenter(view, client) {
+  switch (client.centerSection) {
+    case "health":
+      view.metrics = await cachedPanel("mac", 8000, async () => {
+        const sample = await macMetrics(fileURLToPath(import.meta.url));
+        const usage = process.cpuUsage(startCpu);
+        return { ...sample, hudCpu: 100 * (usage.user + usage.system) / Math.max(1000000, (performance.now() - startWall) * 1000),
+          at: Date.now(), clients: clients.size, tails: rolloutTails.size };
+      });
+      break;
+    case "files":
+      if (view.worktreePath) view.repository = await cachedPanel("git:" + view.worktreePath, 12000, () => repositoryDetails(view.worktreePath));
+      break;
+    case "history":
+      view.history = await cachedPanel("history", 30000, () => recentUsage(readCenterRows(), dirname(CODEX_STATE_DB)));
+      break;
+  }
+}
+
 async function renderPage(client) {
   const sequence = (client.hudRenderSequence ?? 0) + 1;
   client.hudRenderSequence = sequence;
@@ -748,7 +875,7 @@ async function renderPage(client) {
   let info;
   try {
     const probe = await client.call("Runtime.evaluate", {
-      expression: ACTIVE_THREAD_EXPR,
+      expression: `(${APP_RENDERER}) ? ${ACTIVE_THREAD_EXPR} : null`,
       returnByValue: true,
       silent: true,
     });
@@ -762,7 +889,8 @@ async function renderPage(client) {
   // a non-main page (e.g. the avatar-overlay webContents) from an earlier run.
   if (h.state === "no-window") {
     await client.call("Runtime.evaluate", {
-      expression: "(()=>{window.__cbtHudRoot?.__hud?.dispose(); for(const id of ['cbt-overlay','cbt-mini','cbt-tip']) document.getElementById(id)?.remove();})()",
+      expression: `(${APP_RENDERER}) && (()=>{window.__cbtHudRoot?.__hud?.dispose();
+        for(const id of ['cbt-overlay','cbt-mini','cbt-tip']) document.getElementById(id)?.remove();})()`,
       silent: true,
     }).catch(() => {});
     return h;
@@ -773,20 +901,34 @@ async function renderPage(client) {
   // persisted conversation; only if that also misses is it truly "New".
   const view = await buildViewForThread(info.threadId, info.isNew ? info.activeTitle : null, info.activeTitle);
   if (client.hudRenderSequence !== sequence) return h;
+  client.centerThreadKey = view.noteKey;
   if (view.untracked && info.isNew) view.isNew = true;
   view.health = h.state;
   if (!POLL && view.worktreePath) armGitWatch(view.worktreePath); // instant branch updates for this worktree
   if (view.noteKey) armRolloutTail(view.noteKey); // follow the agent's real exec location
   const rollout = rolloutTails.get(view.noteKey);
+  if (rollout) rollout.title = redactLog(view.title);
   view.activity = rollout?.activity.snapshot();
   view.historyLimited = rollout?.historyLimited ?? false;
   view.plugins = pluginsForHud();
-  view.agents = agentsForHud(view.noteKey);
-  const expression = `(function(view){\n${overlaySource}\n})(${JSON.stringify(view)})`;
+  view.agents = agentsForHud(view.noteKey, client.centerSection === "agents");
+  view.execution = displayState(view.activity, view.agents);
+  view.debugger = debugCheck.state;
+  view.sourceAvailable = Boolean(rollout?.tailer);
+  if (client.centerSection === "overview") {
+    view.activeChats = [...rolloutTails].filter(([, entry]) => entry.activity.working)
+      .map(([id, entry]) => ({ id, title: entry.title })).slice(0, 12);
+  }
+  await enrichCenter(view, client);
+  if (client.hudRenderSequence !== sequence) return h;
+  view.title = redactLog(view.title);
+  const expression = `(${APP_RENDERER}) && (function(view){\n${overlaySource}\n})(${JSON.stringify(view)})`;
   try {
     const result = await client.call("Runtime.evaluate", { expression, returnByValue: true, silent: true });
     if (result?.exceptionDetails) console.error(`[inject] payload threw: ${result.exceptionDetails.text}`);
-    else h.hud = result?.result?.value;
+    else if (result?.result?.value && typeof result.result.value === "object") {
+      h.hud = { ...result.result.value, appBindingContexts: client.appContexts?.size ?? 0 };
+    }
   } catch (err) {
     console.error(`[inject] evaluate failed: ${err.message}`);
   }
@@ -795,7 +937,8 @@ async function renderPage(client) {
 
 async function tick() {
   const targets = await ensureClients();
-  if (!targets.length) return;
+  if (!POLL && !ONCE && AUTO_RELAUNCH) maintainReconnect(targets.length > 0);
+  if (!targets.length) { updateHealth([]); return; }
   const results = await Promise.all(targets.map((c) => renderPage(c)));
   updateHealth(results);
 }
@@ -803,6 +946,19 @@ async function tick() {
 // --- event-driven refresh ----------------------------------------------------
 
 let renderScheduled = null;
+let reconnectTimer;
+function maintainReconnect(connected) {
+  if (connected) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+  } else if (!reconnectTimer) {
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      scheduleRender("debugger-reconnect");
+    }, RECONNECT_MS);
+  }
+}
+
 function scheduleRender(reason) {
   if (renderScheduled) return; // coalesce bursts
   renderScheduled = setTimeout(() => {
@@ -839,6 +995,11 @@ function armGitWatch(cwd) {
   if (!cwd || gitWatchers.has(cwd)) return;
   const dir = gitWatchDir(cwd);
   if (!dir || !existsSync(dir)) return;
+  if (gitWatchers.size >= 24) {
+    const leastRecent = gitWatchers.keys().next().value;
+    gitWatchers.get(leastRecent)?.close();
+    gitWatchers.delete(leastRecent);
+  }
   try {
     const w = watch(dir, (_e, f) => {
       if (!f || !GIT_WATCH_FILES.has(f)) return;

@@ -2,7 +2,7 @@
 
 A status bar under the Codex composer in the ChatGPT macOS app. See whether Codex is working, how long the turn has been running, and how much context and quota you have left. Open **Inspect** to see what Codex recorded for the current chat.
 
-## Command Center preview
+## Command Center
 
 ![Command Center overview showing a running turn, context usage, tool calls, commands, subagents, files, and failures](docs/screenshots/command-center-overview.png)
 
@@ -79,9 +79,18 @@ This is an unofficial macOS add-on. It uses the desktop app's local debug interf
 
 The overlay reads local Codex session records and displays excerpts from commands and outputs in Inspect. Notes and diagnostics are stored in `~/.codex-app-hud/`. Review what Inspect displays before screen sharing. Check the HUD with `node src/injector/inject.mjs --health`. See the [injector documentation](src/injector/README.md) for more diagnostics and configuration.
 
-## Codex plugin
+## Install the Codex plugin
 
-The composer overlay currently installs through the macOS scripts above. OpenAI's [plugin architecture](https://developers.openai.com/plugins/concepts/plugins) documents skills, MCP tools, and MCP-hosted interfaces. It does not document a composer extension point. The upstream MCP widget in `src/mcp/` is an inline experiment and can serve as a starting point for a future Codex companion plugin.
+Add the GitHub-backed marketplace and install **Codex App HUD** using the Codex CLI:
+
+```bash
+codex plugin marketplace add Nihal0801/codex-app-hud
+codex plugin add codex-app-hud@nihal-codex-hud
+```
+
+In a new local Codex chat, select **Codex App HUD** and ask “Check whether my Codex HUD is running” or “Help me set up the Codex HUD on this Mac.” The plugin bundles the HUD and guides you through launching it from Terminal. The macOS helper draws the composer bar. Press **Inspect** to open [Command Center](docs/command-center.md).
+
+If the desktop app was open during installation, reopen it when your active tasks finish so the Plugins directory can refresh. To remove the plugin, run `codex plugin remove codex-app-hud@nihal-codex-hud`. Use the macOS uninstall instructions above if you separately enabled startup at login.
 
 ## Development
 

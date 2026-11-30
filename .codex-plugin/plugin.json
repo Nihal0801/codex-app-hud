@@ -1,22 +1,32 @@
 {
-  "name": "codex-pip-session-metadata",
-  "version": "0.1.0",
-  "description": "Per-conversation session metadata (title, worktree, branch) rendered in an MCP Apps PIP widget.",
+  "name": "codex-app-hud",
+  "version": "0.3.0",
+  "description": "Set up and check the macOS Codex HUD and its Command Center.",
   "author": {
-    "name": "Mico"
+    "name": "Nihal Patel"
   },
+  "homepage": "https://github.com/Nihal0801/codex-app-hud",
+  "repository": "https://github.com/Nihal0801/codex-app-hud",
   "license": "MIT",
-  "keywords": ["codex", "mcp-apps", "pip", "git", "worktree"],
-  "mcpServers": "./.mcp.json",
+  "keywords": [
+    "codex",
+    "macos",
+    "hud",
+    "usage"
+  ],
+  "skills": "./skills",
+  "onboardingSkill": "./skills/codex-hud/SKILL.md",
+  "requires_local_executor": true,
   "interface": {
-    "displayName": "PIP Session Metadata",
-    "shortDescription": "Shows this conversation's title, bound Git worktree, and current branch in a picture-in-picture panel.",
-    "longDescription": "A local Codex plugin that keeps each conversation's session metadata separate and renders its title, bound Git worktree, and current branch in an MCP Apps picture-in-picture widget.",
-    "developerName": "Mico",
-    "category": "Productivity"
-    ,"capabilities": ["Interactive", "Read"]
-    ,"defaultPrompt": [
-      "Show this conversation's worktree and branch in PIP."
+    "displayName": "Codex App HUD",
+    "shortDescription": "Set up and check the macOS Codex HUD.",
+    "longDescription": "Install the macOS composer HUD, check whether it is attached, and use Command Center to inspect Codex activity and usage.",
+    "developerName": "Nihal Patel",
+    "category": "Productivity",
+    "websiteURL": "https://github.com/Nihal0801/codex-app-hud",
+    "defaultPrompt": [
+      "Check whether my Codex HUD is running.",
+      "Help me set up the Codex HUD on this Mac."
     ]
   }
 }

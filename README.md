@@ -1,6 +1,6 @@
 # Codex App HUD
 
-A status bar under the Codex composer in the ChatGPT macOS app. See whether Codex is working, how long the turn has been running, and how much context and quota you have left. Open **Inspect** to see what Codex recorded for the current chat.
+Codex App HUD is an open-source Codex HUD for the ChatGPT desktop app on macOS, maintained by Nihal Patel. The composer status bar shows activity, token usage, context, and quota at a glance. Open **Inspect** for the current chat’s Command Center.
 
 ## Latest design preview
 

@@ -2,7 +2,11 @@
 
 A status bar under the Codex composer in the ChatGPT macOS app. See whether Codex is working, how long the turn has been running, and how much context and quota you have left. Open **Inspect** to see what Codex recorded for the current chat.
 
-![Codex composer with the HUD showing working status, elapsed time, token usage, context, quota, and Git branch](docs/screenshots/composer-hud.png)
+## Command Center preview
+
+![Command Center overview showing a running turn, context usage, tool calls, commands, subagents, files, and failures](docs/screenshots/command-center-overview.png)
+
+![Compact HUD showing a running turn, elapsed time, tokens, context, remaining quota, and Git branch](docs/screenshots/command-center-status-bar.png)
 
 ## What it shows
 
@@ -42,12 +46,16 @@ To remove the LaunchAgents, run `./scripts/install-autostart.sh --uninstall`, th
 
 </details>
 
-## Inspect screenshots
-
-![Plugins and skills tab with recorded calls and skill file reads](docs/screenshots/plugins-and-skills.png)
+## Screenshots from v0.2.0
 
 <details>
-<summary>Activity, Terminal, and status bar</summary>
+<summary>Composer, Plugins &amp; skills, Activity, Terminal, and status bar</summary>
+
+![Codex composer with the HUD showing working status, elapsed time, token usage, context, quota, and Git branch](docs/screenshots/composer-hud.png)
+
+**Plugins & skills**
+
+![Plugins and skills tab with recorded calls and skill file reads](docs/screenshots/plugins-and-skills.png)
 
 **Activity**
 

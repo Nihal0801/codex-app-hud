@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-app-hud",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Set up and check the macOS Codex HUD and its Command Center.",
   "author": { "name": "Nihal Patel" },
   "homepage": "https://github.com/Nihal0801/codex-app-hud",

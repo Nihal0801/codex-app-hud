@@ -94,16 +94,23 @@ The overlay reads local Codex session records and displays excerpts from command
 
 ## Install the Codex plugin
 
-Add the GitHub-backed marketplace and install **Codex App HUD** using the Codex CLI:
+Add the GitHub-backed marketplace once:
 
 ```bash
 codex plugin marketplace add Nihal0801/codex-app-hud
+```
+
+In the desktop app, open **Plugins**, choose the **Codex App HUD** marketplace, open **Codex App HUD**, and click **Install**. Reopen the app to refresh the marketplace list if needed.
+
+You can also install from the CLI:
+
+```bash
 codex plugin add codex-app-hud@nihal-codex-hud
 ```
 
 In a new local Codex chat, select **Codex App HUD** and ask “Check whether my Codex HUD is running” or “Help me set up the Codex HUD on this Mac.” The plugin bundles the HUD and guides you through launching it from Terminal. The macOS helper draws the composer bar. Press **Inspect** to open [Command Center](docs/command-center.md).
 
-If the desktop app was open during installation, reopen it when your active tasks finish so the Plugins directory can refresh. To remove the plugin, run `codex plugin remove codex-app-hud@nihal-codex-hud`. Use the macOS uninstall instructions above if you separately enabled startup at login.
+To refresh the marketplace, run `codex plugin marketplace upgrade nihal-codex-hud`. To remove the plugin, run `codex plugin remove codex-app-hud@nihal-codex-hud`. Use the macOS uninstall instructions above if you separately enabled startup at login.
 
 ## Development
 

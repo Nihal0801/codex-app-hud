@@ -1,6 +1,6 @@
 {
   "name": "codex-app-hud",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Set up and check the macOS Codex HUD and its Command Center.",
   "author": {
     "name": "Nihal Patel"

@@ -1,6 +1,6 @@
 // This payload runs in the existing HUD renderer, with "view" supplied by the daemon.
 const id = "cbt-overlay";
-const structure = "command-center-5";
+const structure = "command-center-6";
 const footerSelector = '[data-pip-obstacle="thread-footer"]';
 const composerSelector = "[data-composer-body]";
 let root = document.getElementById(id) ?? window.__cbtHudRoot;
@@ -36,6 +36,8 @@ const iconPaths = {
   plug: "M9 4v5m6-5v5M6 9h12v2a6 6 0 0 1-12 0zm6 8v4",
   clock: "M12 8v4l3 2m6-2a9 9 0 1 1-18 0a9 9 0 0 1 18 0z",
   timer: "M10 2h4m-2 7v5m8-1a8 8 0 1 1-16 0a8 8 0 0 1 16 0z",
+  calendar: "M4 5h16v16H4z M8 3v4m8-4v4M4 10h16m-12 4h1m3 0h1m3 0h1m-9 4h1m3 0h1",
+  brain: "M12 6a3 3 0 0 0-6-1 3 3 0 0 0-2 5 3 3 0 0 0 0 5 3 3 0 0 0 2 4 3 3 0 0 0 6-1V6a3 3 0 0 1 6-1 3 3 0 0 1 2 5 3 3 0 0 1 0 5 3 3 0 0 1-2 4 3 3 0 0 1-6-1m-6-8 2 1v3m10-4-2 1v3",
   branch: "M6 9v7m3 1c5-1 9-4 9-8M3 6a3 3 0 1 1 6 0a3 3 0 0 1-6 0z M3 19a3 3 0 1 1 6 0a3 3 0 0 1-6 0z M15 6a3 3 0 1 1 6 0a3 3 0 0 1-6 0z",
   notes: "M5 3h14v18H5z M8 8h8m-8 4h8m-8 4h5",
   settings: "M9 4h6l1 3 3 1 2 4-2 4-3 1-1 3H9l-1-3-3-1-2-4 2-4 3-1zm6 8a3 3 0 1 1-6 0a3 3 0 0 1 6 0z",
@@ -63,18 +65,30 @@ function hudIcon(name) {
 }
 
 function contextTone(percent) {
-  return percent >= 95 ? "red" : percent >= 85 ? "orange" : percent >= 60 ? "amber" : "green";
+  return percent > 95 ? "red" : percent >= 85 ? "orange" : percent >= 60 ? "amber" : "green";
 }
 
 function quotaTone(remaining) {
-  return remaining >= 60 ? "green" : remaining >= 25 ? "amber" : "red";
+  return remaining > 50 ? "green" : remaining >= 20 ? "amber" : "red";
 }
 
 function displayedQuotas(sample) {
   return [[300, "5h", "5-hour limit"], [10080, "1w", "Weekly limit"]].flatMap(([minutes, short, label]) => {
     const window = sample?.limits?.find(entry => entry.winMin === minutes);
-    return window ? [{ minutes, short, label, remaining: Math.max(0, Math.min(100, Math.round(100 - window.pct))) }] : [];
+    if (!window) return [];
+    const exact = Math.max(0, Math.min(100, 100 - window.pct));
+    return [{ minutes, short, label, resetsAt: window.resetsAt, remaining: Math.round(exact), exact }];
   });
+}
+
+function quotaCountdown(resetsAt) {
+  if (!Number.isFinite(resetsAt) || resetsAt <= 0) return "";
+  const left = resetsAt * 1000 - Date.now();
+  if (left <= 0) return "Awaiting a new quota sample";
+  const minutes = Math.ceil(left / 60000);
+  if (minutes < 60) return minutes + "m";
+  const hours = Math.floor(minutes / 60);
+  return hours >= 24 ? Math.floor(hours / 24) + "d " + (hours % 24) + "h" : hours + "h " + (minutes % 60) + "m";
 }
 
 const executionPresentation = {
@@ -138,10 +152,11 @@ if (!root) {
     #cbt-overlay [data-tone="orange"] { --hud-accent:var(--hud-orange); }
     #cbt-overlay [data-tone="red"] { --hud-accent:var(--hud-red); }
     #cbt-overlay .hud-icon { display:inline-block; flex:none; width:14px; height:14px; vertical-align:middle; }
-    #cbt-overlay .hud-bar { display:flex; align-items:center; min-width:0; flex-wrap:wrap; gap:3px 10px;
+    #cbt-overlay .hud-bar { --hud-mini-width:32px; --hud-divider-inset:8px;
+      display:flex; align-items:center; min-width:0; flex-wrap:nowrap; gap:8px; white-space:nowrap;
       min-height:29px; margin-inline:9px; padding-block:3px 0; padding-inline-start:8px;
       border-top:1px solid color-mix(in srgb,var(--hud-quiet) 25%,transparent); color:var(--hud-quiet); }
-    #cbt-overlay .hud-run { display:inline-flex; gap:6px; align-items:center; font-weight:560; }
+    #cbt-overlay .hud-run { display:inline-flex; flex:none; gap:6px; align-items:center; font-weight:560; }
     #cbt-overlay .hud-glyph { display:flex; justify-content:center; align-items:center; width:12px; height:12px; }
     #cbt-overlay .hud-glyph::before { content:""; display:block; box-sizing:border-box; width:5px; height:5px; border-radius:50%;
       background:currentColor; opacity:.6; }
@@ -159,21 +174,25 @@ if (!root) {
       mask-image:radial-gradient(circle,transparent 0 2px,#000 2.5px 5.5px,transparent 6px);
       animation:cbt-hud-orbit 1s steps(8) infinite; opacity:1; }
     #cbt-overlay .hud-glyph .hud-icon { display:none; }
-    #cbt-overlay .hud-run[data-tone="green"] .hud-glyph::before { display:none; }
-    #cbt-overlay .hud-run[data-tone="green"] .hud-glyph .hud-icon { display:block; }
+    #cbt-overlay .hud-glyph[data-symbol]::before { display:none; }
+    #cbt-overlay .hud-glyph[data-symbol] .hud-icon { display:block; }
     @keyframes cbt-hud-orbit { to { transform:rotate(360deg) } }
     @keyframes cbt-hud-appear { from { opacity:.35; transform:translateY(-2px) } to { opacity:1; transform:translateY(0) } }
     @media (prefers-reduced-motion:reduce) {
       #cbt-overlay *, #cbt-overlay *::before, #cbt-overlay *::after {
       animation:none !important; transition:none !important; } }
     #cbt-overlay .hud-metric { display:inline-flex; gap:4px; align-items:center; white-space:nowrap; font-variant-numeric:tabular-nums; }
-    #cbt-overlay .hud-bar > :not([hidden]) ~ .hud-divided:not([hidden]) { padding-inline-start:8px;
+    #cbt-overlay .hud-bar > :not([hidden]) ~ .hud-divided:not([hidden]) { padding-inline-start:var(--hud-divider-inset);
       border-inline-start:1px solid color-mix(in srgb,var(--hud-quiet) 37%,transparent); }
     #cbt-overlay .hud-usage-link { padding:0; border:0; background:transparent; color:var(--hud-violet); font:inherit; cursor:pointer; }
-    #cbt-overlay .hud-usage-link:hover, #cbt-overlay .hud-quota:hover .hud-quota-window { text-decoration:underline; }
-    #cbt-overlay .hud-context, #cbt-overlay .hud-quota-window { color:var(--hud-accent); }
-    #cbt-overlay .hud-quota { background:transparent; padding:0; border:0; font:inherit; color:var(--hud-quiet); cursor:pointer; gap:7px; }
-    #cbt-overlay .hud-quota .hud-icon { color:var(--hud-amber); }
+    #cbt-overlay :is(.hud-usage-link,.hud-mini):hover { text-decoration:underline; }
+    #cbt-overlay .hud-mini { flex:none; min-height:20px; background:transparent; padding:0; border:0;
+      font:inherit; font-variant-numeric:tabular-nums; color:var(--hud-accent); cursor:pointer; }
+    #cbt-overlay :is(.hud-mini,.hud-timer,.hud-usage-link) .hud-icon { width:13px; height:13px; }
+    #cbt-overlay .hud-mini-track { display:block; width:var(--hud-mini-width); height:5px; overflow:hidden;
+      border-radius:99px; background:color-mix(in srgb,var(--hud-quiet) 27%,transparent); }
+    #cbt-overlay .hud-mini-fill { display:block; height:100%; width:var(--hud-fill,0%); border-radius:inherit;
+      background:currentColor; transition:width .18s ease-out,background-color .18s ease-out; }
     #cbt-overlay .hud-repo > .hud-icon { color:var(--hud-blue); margin-inline-end:3px; }
     #cbt-overlay .hud-meter { display:inline-block; width:36px; height:5px; appearance:none; border:0; border-radius:5px;
       overflow:hidden; background:color-mix(in srgb,var(--hud-quiet) 25%,transparent); }
@@ -182,14 +201,20 @@ if (!root) {
     #cbt-overlay .hud-meter[data-tone="teal"] { --hud-accent:var(--hud-teal); }
     #cbt-overlay .hud-repo { min-width:0; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     #cbt-overlay .hud-worktree:not([hidden]) .hud-repo-separator { color:var(--hud-quiet); opacity:.75; }
-    @container (max-width: 530px) {
-      #cbt-overlay .hud-repo.hud-has-branch .hud-worktree { display:none; }
+    @container (max-width: 735px) {
+      #cbt-overlay .hud-bar { --hud-mini-width:24px; --hud-divider-inset:6px; gap:7px; }
+      #cbt-overlay .hud-bar :is(.hud-worktree,.hud-open-label,.hud-repo:not(.hud-has-branch)) { display:none; }
     }
-    @container (max-width: 410px) {
-      #cbt-overlay .hud-repo { display:none; }
+    @container (max-width: 650px) { #cbt-overlay .hud-bar .hud-repo { display:none; } }
+    @container (max-width: 610px) {
+      #cbt-overlay .hud-bar { --hud-divider-inset:0px; gap:6px; }
+      #cbt-overlay .hud-bar > :not([hidden]) ~ .hud-divided:not([hidden]) { border-inline-start:0; }
+      #cbt-overlay .hud-bar :is(.hud-timer,.hud-usage-link) { display:none; }
     }
-    @container (max-width: 340px) {
-      #cbt-overlay .hud-quota:not(.hud-quota-alert) { display:none; }
+    @container (max-width: 430px) { #cbt-overlay .hud-mini-track { display:none; } }
+    @container (max-width: 345px) {
+      #cbt-overlay .hud-bar { gap:4px; }
+      #cbt-overlay .hud-status-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
     }
     #cbt-overlay .hud-button { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:2px 6px;
       min-height:22px; border:1px solid transparent; border-radius:5px; background:transparent; color:inherit;
@@ -281,6 +306,7 @@ if (!root) {
     #cbt-overlay .hud-summary-text { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
     #cbt-overlay .hud-history-meter { max-width:45%; height:5px; align-self:center; }
     #cbt-overlay .hud-quota-alert { color:light-dark(#a12b26,#ff9b91); }
+    #cbt-overlay .hud-mini.hud-quota-alert { color:var(--hud-accent); box-shadow:inset 0 -1px var(--hud-red); }
     #cbt-overlay .hud-row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:4px 0; }
     #cbt-overlay .hud-row > :first-child { min-width:0; overflow-wrap:anywhere; }
     #cbt-overlay .hud-muted { color:var(--color-token-text-secondary, GrayText); font-size:11px; }
@@ -325,8 +351,7 @@ if (!root) {
   const run = element("span", "hud-run");
   const glyph = element("span", "hud-glyph");
   glyph.setAttribute("aria-hidden", "true");
-  glyph.append(hudIcon("check"));
-  const status = element("span", "", "Ready");
+  const status = element("span", "hud-status-label", "Ready");
   status.setAttribute("role", "status");
   run.append(glyph, status);
   const timer = element("span", "hud-metric hud-timer");
@@ -339,19 +364,31 @@ if (!root) {
   tokenCount.setAttribute("aria-label", "Token breakdown");
   tokenCount.setAttribute("aria-controls", "cbt-inspector");
   tokenCount.setAttribute("aria-expanded", "false");
-  const context = element("span", "hud-metric hud-context hud-divided");
-  const meter = element("progress", "hud-meter");
-  meter.max = 100;
-  meter.setAttribute("aria-label", "Context usage");
-  const contextText = element("span");
-  context.append(meter, contextText);
-  const quota = button("", "hud-metric hud-quota hud-divided");
-  quota.setAttribute("aria-controls", "cbt-inspector");
-  const quotaWindows = [300, 10080].map(minutes => {
-    const metric = element("span", "hud-quota-window");
-    return [minutes, metric];
-  });
-  quota.append(hudIcon("clock"), ...quotaWindows.map(([, metric]) => metric));
+  function miniMeter(icon, short, className) {
+    const control = button("", "hud-metric hud-mini " + className);
+    control.setAttribute("aria-controls", "cbt-inspector");
+    const track = element("span", "hud-mini-track");
+    const fill = element("span", "hud-mini-fill");
+    const number = element("span");
+    track.setAttribute("aria-hidden", "true");
+    track.append(fill);
+    control.append(hudIcon(icon));
+    if (short) control.append(element("span", "", short));
+    control.append(track, number);
+    const metric = { control, fill, number, label: "", resetsAt: null };
+    const refreshTooltip = () => {
+      const reset = quotaCountdown(metric.resetsAt);
+      control.title = metric.label + (reset ? " · " + (reset.startsWith("Awaiting") ? reset : "Resets in " + reset) : "");
+    };
+    control.addEventListener("pointerenter", refreshTooltip);
+    control.addEventListener("focus", refreshTooltip);
+    control.addEventListener("click", () => chooseSection("usage"));
+    metric.refreshTooltip = refreshTooltip;
+    return metric;
+  }
+  const context = miniMeter("brain", "", "hud-context hud-divided");
+  const fiveHour = miniMeter("timer", "5h", "hud-quota hud-divided");
+  const weekly = miniMeter("calendar", "1w", "hud-quota");
   const repo = element("span", "hud-repo hud-divided");
   const branchName = element("span");
   const worktree = element("span", "hud-worktree");
@@ -359,10 +396,13 @@ if (!root) {
   const worktreeName = element("span");
   worktree.append(repoSeparator, worktreeName);
   repo.append(hudIcon("branch"), branchName, worktree);
-  const open = button("Inspect", "hud-button hud-open");
+  const open = button("", "hud-button hud-open");
+  open.append(element("span", "hud-open-label", "Inspect"));
+  open.title = "Inspect";
+  open.setAttribute("aria-label", "Inspect");
   open.setAttribute("aria-controls", "cbt-inspector");
   open.setAttribute("aria-expanded", "false");
-  bar.append(run, timer, tokenCount, context, quota, repo, open);
+  bar.append(run, timer, tokenCount, context.control, fiveHour.control, weekly.control, repo, open);
   const panel = element("div", "hud-panel");
   panel.id = "cbt-inspector";
   panel.hidden = true;
@@ -759,6 +799,7 @@ if (!root) {
     if (conversation?.input > 0 && Number.isSafeInteger(conversation.cached) && conversation.cached <= conversation.input) {
       body.append(row("Conversation cache hit rate", (100 * conversation.cached / conversation.input).toFixed(1) + "%"));
     }
+    if (Number.isFinite(model.tokens?.pct)) body.append(row("Context window", Math.round(model.tokens.pct) + "% used"));
     if (Number.isSafeInteger(model.activity?.compactions)) body.append(row("Compactions in retained log", exactNumber.format(model.activity.compactions)));
     if (model.historyLimited) body.append(hint("Invocation counts cover the retained session history."));
     const sample = currentQuota();
@@ -773,7 +814,7 @@ if (!root) {
       if (delta) body.append(row(turn.closed ? "Last turn window change" : "This turn window change", "+" + delta.points + " pp"));
       if (Number.isFinite(limit.resetsAt)) {
         const resetAt = limit.resetsAt * 1000;
-        const reset = resetAt > Date.now() ? elapsed(resetAt - Date.now()) : "Awaiting a new quota sample";
+        const reset = quotaCountdown(limit.resetsAt);
         body.append(row("Reset · " + new Date(resetAt).toLocaleString(), reset));
       }
     }
@@ -1019,7 +1060,6 @@ if (!root) {
     if (!panel.hidden && selected === "usage") { setOpen(false); return; }
     chooseSection("usage");
   });
-  quota.addEventListener("click", () => chooseSection("usage"));
   root.addEventListener("keydown", event => {
     if (event.key === "Escape" && !panel.hidden) {
       event.stopPropagation();
@@ -1051,6 +1091,20 @@ if (!root) {
   }
   document.addEventListener("visibilitychange", syncClock);
 
+  function paintMini(metric, value, tone, label, resetsAt = null) {
+    metric.control.hidden = !Number.isFinite(value);
+    if (metric.control.hidden) return;
+    setText(metric.number, Math.round(value) + "%");
+    metric.control.dataset.tone = tone;
+    metric.fill.style.setProperty("--hud-fill", value + "%");
+    if (metric.label !== label || metric.resetsAt !== resetsAt) {
+      metric.label = label;
+      metric.resetsAt = resetsAt;
+      metric.control.setAttribute("aria-label", label);
+      metric.refreshTooltip();
+    }
+  }
+
   function renderBar() {
     const activity = model.activity;
     connected.hidden = model.health !== "healthy" || !model.sourceAvailable;
@@ -1065,8 +1119,18 @@ if (!root) {
     const execution = model.execution;
     setText(status, active ? execution?.state === "Ready" || execution?.state === "Completed" ? "Working"
       : execution?.state || "Working" : execution?.state || "Ready");
-    status.title = execution?.label || label;
-    const [tone] = executionPresentation[status.textContent] ?? executionPresentation.Ready;
+    run.title = [status.textContent, execution?.label || label].filter(Boolean).join(" · ");
+    const [tone, mark] = executionPresentation[status.textContent] ?? executionPresentation.Ready;
+    const symbol = tone !== "neutral" && (!active || status.textContent === "Waiting") ? mark : "";
+    if (symbol !== (glyph.dataset.symbol ?? "")) {
+      if (symbol) {
+        glyph.dataset.symbol = symbol;
+        glyph.replaceChildren(hudIcon(symbol));
+      } else {
+        delete glyph.dataset.symbol;
+        glyph.replaceChildren();
+      }
+    }
     if (run.dataset.tone !== tone) run.dataset.tone = tone;
     if (pet.dataset.tone !== tone) pet.dataset.tone = tone;
     pet.hidden = !enabled("pet");
@@ -1087,28 +1151,19 @@ if (!root) {
       tokenCount.setAttribute("aria-label", tokenLabel);
       tokenCount.title = tokenLabel;
     }
-    context.hidden = !enabled("context") || !Number.isFinite(model.tokens?.pct);
-    if (!context.hidden) {
-      meter.value = model.tokens.pct;
-      context.dataset.tone = contextTone(model.tokens.pct);
-      setText(contextText, model.tokens.pct + "%");
-      context.title = model.tokens.used.toLocaleString() + " / " + model.tokens.window.toLocaleString() + " context tokens";
+    const percent = enabled("context") ? model.tokens?.pct : null;
+    const contextTokens = model.tokens;
+    const contextDetail = Number.isFinite(contextTokens?.used) && Number.isFinite(contextTokens?.window)
+      ? " · " + exactNumber.format(contextTokens.used) + " / " + exactNumber.format(contextTokens.window) + " tokens" : "";
+    paintMini(context, percent, contextTone(percent), "Context · " + Math.round(percent) + "% used" + contextDetail);
+    const windows = displayedQuotas(currentQuota());
+    for (const [minutes, setting, metric] of [[300, "quota5h", fiveHour], [10080, "quotaWeek", weekly]]) {
+      const window = enabled(setting) ? windows.find(entry => entry.minutes === minutes) : null;
+      paintMini(metric, window?.exact, quotaTone(window?.exact),
+        window ? window.label + " · " + window.remaining + "% remaining" : "", window?.resetsAt);
+      metric.control.classList.toggle("hud-quota-alert", Boolean(window && settings.quotaAlert > 0 && 100 - window.exact >= settings.quotaAlert));
     }
-    const sample = currentQuota();
-    const windows = sample?.limits ?? [];
-    const remaining = displayedQuotas(sample).filter(window => enabled(window.minutes === 300 ? "quota5h" : "quotaWeek"));
-    for (const [minutes, label] of quotaWindows) {
-      const window = remaining.find(entry => entry.minutes === minutes);
-      label.hidden = !window;
-      if (!window) continue;
-      setText(label, window.short + " " + window.remaining + "%");
-      label.dataset.tone = quotaTone(window.remaining);
-    }
-    const quotaLabel = remaining.map(window => window.label + " · " + window.remaining + "% remaining").join(" · ");
-    if (quota.getAttribute("aria-label") !== quotaLabel) quota.setAttribute("aria-label", quotaLabel);
-    quota.title = quotaLabel + (sample?.ts && quotaLabel ? " · Recorded " + new Date(sample.ts).toLocaleString() : "");
-    quota.classList.toggle("hud-quota-alert", settings.quotaAlert > 0 && windows.some(window => window.pct >= settings.quotaAlert));
-    quota.hidden = !remaining.length;
+    weekly.control.classList.toggle("hud-divided", fiveHour.control.hidden);
     setText(branchName, enabled("branch") && model.branch !== "unavailable" ? model.branch ?? "" : "");
     setText(worktreeName, enabled("worktree") ? model.worktree ?? "" : "");
     worktree.hidden = !worktreeName.textContent;
@@ -1174,7 +1229,7 @@ if (!root) {
         skills: model.activity?.skillUses?.length ?? 0, agents: model.agents?.length ?? 0,
         plugins: model.plugins?.length ?? 0, motion: !motionLabel.matches,
         spinner: root.isConnected ? getComputedStyle(glyph, "::before").animationName !== "none" : false,
-        totals: !tokenCount.hidden, context: !context.hidden, quotas: !quota.hidden,
+        totals: !tokenCount.hidden, context: !context.control.hidden, quotas: !fiveHour.control.hidden || !weekly.control.hidden,
         breakdown: Boolean(model.activity?.usage?.conversation?.input),
         turnBreakdown: Number.isSafeInteger(model.activity?.usage?.turn?.tokens?.total),
         timerActive: Boolean(timerHandle), inspector: selected, inspectorOpen: !panel.hidden,

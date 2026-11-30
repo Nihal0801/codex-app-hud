@@ -7,7 +7,7 @@
 // No dependencies: uses Node's built-in fetch and WebSocket (Node >= 22).
 
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { clearGitCache, readGitSnapshot } from "../shared/git.mjs";
 import { MAX_NOTE_TEXT, NotesStore } from "../shared/notes.mjs";
 import { RolloutTailer } from "./rollout-tail.mjs";
+import { readPluginInventory, SessionActivity } from "./session-activity.mjs";
 
 const args = process.argv.slice(2);
 // --port <n>    fixed CDP port (default 9223)
@@ -98,6 +99,7 @@ function updateHealth(pageStates) {
           since: new Date(health.since).toISOString(),
           updatedAt: new Date().toISOString(),
           selector: '[data-app-action-sidebar-thread-id][aria-current="page"]',
+          hud: relevant.find(page => page.hud?.attached)?.hud ?? null,
           hints: agg === "broken" ? hints : undefined,
         },
         null,
@@ -227,6 +229,63 @@ function codexRolloutPath(threadId) {
 }
 
 const rolloutTails = new Map(); // threadId -> {path, tailer, cwd, recheckAt}
+let inventory;
+let inventoryExpires = 0;
+
+function pluginsForHud() {
+  if (!inventory || Date.now() >= inventoryExpires) {
+    inventory = readPluginInventory(dirname(CODEX_STATE_DB));
+    inventoryExpires = Date.now() + 10000;
+  }
+  return inventory;
+}
+
+const childSessions = new Map();
+const agentLists = new Map();
+function agentRun(path) {
+  if (!path) return {};
+  let fd;
+  try {
+    const info = statSync(path);
+    const previous = childSessions.get(path);
+    if (previous?.mtime === info.mtimeMs && previous?.size === info.size) return previous.run;
+    const length = Math.min(info.size, 256 * 1024);
+    fd = openSync(path, "r");
+    const buffer = Buffer.alloc(length);
+    const count = readSync(fd, buffer, 0, length, info.size - length);
+    const activity = new SessionActivity();
+    activity.recordLines(buffer.subarray(0, count).toString("utf8").split("\n").slice(info.size > length ? 1 : 0, -1));
+    const { working, lastDurationMs } = activity.snapshot();
+    const run = { working, lastDurationMs };
+    if (childSessions.size >= 60) childSessions.delete(childSessions.keys().next().value);
+    childSessions.set(path, { mtime: info.mtimeMs, size: info.size, run });
+    return run;
+  } catch {
+    return {};
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function agentsForHud(threadId) {
+  if (!threadId || !/^[\w-]{1,80}$/.test(threadId)) return [];
+  const cached = agentLists.get(threadId);
+  let rows = cached?.rows;
+  if (!cached || Date.now() >= cached.until) {
+    try {
+      const output = execFileSync("sqlite3", ["-readonly", "-json", `file:${CODEX_STATE_DB}?mode=ro`, `
+        SELECT e.child_thread_id AS id, e.status, t.agent_nickname AS name, t.agent_role AS role,
+               t.rollout_path AS path
+        FROM thread_spawn_edges e LEFT JOIN threads t ON t.id = e.child_thread_id
+        WHERE e.parent_thread_id = '${threadId}'
+        ORDER BY t.updated_at_ms DESC LIMIT 20;`], { encoding: "utf8", timeout: 1000 });
+      rows = output.trim() ? JSON.parse(output) : [];
+    } catch { rows = []; }
+    if (agentLists.size >= 24) agentLists.delete(agentLists.keys().next().value);
+    agentLists.set(threadId, { rows, until: Date.now() + 5000 });
+  }
+  return rows.map(({ path, ...agent }) => ({ ...agent, ...agentRun(path) }));
+}
 
 function liveCwdFor(threadId) {
   return (threadId && rolloutTails.get(threadId)?.cwd) || null;
@@ -253,7 +312,13 @@ function armRolloutTail(threadId) {
   const path = codexRolloutPath(threadId);
   if (cur && cur.path === path) { cur.recheckAt = now + ROLLOUT_RECHECK_MS; return; }
   cur?.tailer?.stop(); // rollout file moved (thread resumed into a new session file)
-  const entry = { path, tailer: null, cwd: cur?.cwd ?? null, tokens: cur?.tokens ?? null, recheckAt: now + ROLLOUT_RECHECK_MS };
+  const entry = { path, tailer: null, cwd: cur?.cwd ?? null, tokens: cur?.tokens ?? null, recheckAt: now + ROLLOUT_RECHECK_MS,
+    activity: new SessionActivity(), historyLimited: false };
+  if (!cur && rolloutTails.size >= 12) {
+    const oldest = rolloutTails.keys().next().value;
+    rolloutTails.get(oldest)?.tailer?.stop();
+    rolloutTails.delete(oldest);
+  }
   rolloutTails.set(threadId, entry);
   if (!path || !existsSync(path)) return; // no rollout yet — recheck later
   entry.tailer = new RolloutTailer(path, {
@@ -267,6 +332,11 @@ function armRolloutTail(threadId) {
       entry.tokens = info;
       noteAccountUsage(info.rate);
       scheduleRender("rollout-tokens");
+    },
+    onLines: (lines, options) => {
+      entry.activity.recordLines(lines);
+      entry.historyLimited ||= Boolean(options?.historyLimited);
+      scheduleRender("rollout-activity");
     },
   });
   entry.tailer.start();
@@ -378,10 +448,18 @@ async function buildViewForThread(threadId, titleHint, domTitle) {
   };
 }
 
-// Read the active conversation's thread id from the Codex sidebar DOM. The
-// selected item carries aria-current="page"; the id is prefixed "local:".
-// This is the one place we depend on Codex DOM structure — it is read
-// defensively and only decides WHICH record to show, never whether to crash.
+export function parseAppThreadRoute(location) {
+  const [hashPath, hashSearch] = (location.hash ?? "").replace(/^#/, "").split("?");
+  const useHash = hashPath.startsWith("/local/");
+  const path = useHash ? hashPath : location.pathname;
+  const query = useHash ? hashSearch : location.search;
+  const host = new URLSearchParams(query).get("hostId");
+  if (host && host !== "local") return null;
+  return path?.match(/^\/local\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/?$/i)?.[1] ?? null;
+}
+
+// Saved local conversations can be open even when absent from the sidebar.
+// Prefer the route ID and fall back to the selected sidebar row.
 //
 // The probe also returns independent health signals so the daemon can tell a
 // broken selector (Codex renamed the attribute) apart from a benign "no
@@ -393,12 +471,13 @@ const ACTIVE_THREAD_EXPR = `(() => {
   const threadNodes = document.querySelectorAll(primary);
   const active = document.querySelector(primary + '[aria-current="page"]');
   const raw0 = active && active.getAttribute('data-app-action-sidebar-thread-id');
+  const routeThread = (${parseAppThreadRoute.toString()})(location);
   // Sidebar ids carry stacked prefixes: "local:<threadId>" for a saved thread,
   // and "local:client-new-thread:<uuid>" for a brand-new unsaved conversation.
   // Strip "local:" first, then detect/strip "client-new-thread:".
   const afterLocal = raw0 ? raw0.replace(/^local:/, '') : null;
-  const isNew = !!afterLocal && afterLocal.startsWith('client-new-thread:');
-  const threadId = afterLocal ? afterLocal.replace(/^client-new-thread:/, '') : null;
+  const isNew = !routeThread && !!afterLocal && afterLocal.startsWith('client-new-thread:');
+  const threadId = routeThread || (afterLocal ? afterLocal.replace(/^client-new-thread:/, '') : null);
   const alt = {
     ariaCurrentPage: document.querySelectorAll('[aria-current="page"]').length,
     threadAttrLike: document.querySelectorAll('[data-app-action-sidebar-project-id]').length,
@@ -408,7 +487,7 @@ const ACTIVE_THREAD_EXPR = `(() => {
   // The active row's visible title — used to resolve conversations whose DOM id
   // is a session-local client-new-thread id (no on-disk mapping to the server id).
   const activeTitle = active ? (active.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80) : null;
-  return { primaryCount: threadNodes.length, activeFound: !!active, threadId, isNew, activeTitle, hasNav, alt };
+  return { primaryCount: threadNodes.length, activeFound: !!active, routeThread, threadId, isNew, activeTitle, hasNav, alt };
 })()`;
 
 // Health classification from one page's probe result.
@@ -431,6 +510,7 @@ export function parseSidebarThreadId(raw) {
 
 export function classifyHealth(info) {
   if (!info) return { state: "no-window" };
+  if (info.routeThread) return { state: "healthy" };
   if (info.primaryCount > 0) {
     return info.activeFound ? { state: "healthy" } : { state: "idle" };
   }
@@ -495,13 +575,15 @@ function connect(wsUrl) {
 // active thread id to Node through the CDP binding whenever the sidebar's
 // aria-current selection changes. Replaces polling for conversation switches.
 const OBSERVER_BOOTSTRAP = `(() => {
-  if (window.__cbtObserver) return;
+  if (window.__cbtObserverVersion === 2) return;
+  window.__cbtObserver?.disconnect();
+  const routeOf = ${parseAppThreadRoute.toString()};
   const read = () => {
     const active = document.querySelector('[data-app-action-sidebar-thread-id][aria-current="page"]');
     const raw = active && active.getAttribute('data-app-action-sidebar-thread-id');
     // include the visible title so a RENAME pushes too, not just a switch
     const t = active ? (active.textContent || '').trim() : '';
-    return (raw || "") + '|' + t;
+    return (routeOf(location) || raw || "") + '|' + t;
   };
   let last = null;
   const fire = () => {
@@ -511,6 +593,9 @@ const OBSERVER_BOOTSTRAP = `(() => {
   const obs = new MutationObserver(() => fire());
   obs.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['aria-current'], childList: true });
   window.__cbtObserver = obs;
+  window.__cbtObserverVersion = 2;
+  window.addEventListener('popstate', fire);
+  window.addEventListener('hashchange', fire);
   fire();
 })()`;
 
@@ -657,6 +742,8 @@ async function armEvents(client) {
 }
 
 async function renderPage(client) {
+  const sequence = (client.hudRenderSequence ?? 0) + 1;
+  client.hudRenderSequence = sequence;
   // Phase 1: read the active conversation + health signals from this page.
   let info;
   try {
@@ -670,11 +757,12 @@ async function renderPage(client) {
     return { state: "no-window" }; // page went away
   }
   const h = classifyHealth(info);
+  if (client.hudRenderSequence !== sequence) return h;
   // Only the main Codex window carries the overlay. Remove any overlay left in
   // a non-main page (e.g. the avatar-overlay webContents) from an earlier run.
   if (h.state === "no-window") {
     await client.call("Runtime.evaluate", {
-      expression: "(()=>{for(const id of ['cbt-overlay','cbt-mini','cbt-tip']){const o=document.getElementById(id);if(o)o.remove();}})()",
+      expression: "(()=>{window.__cbtHudRoot?.__hud?.dispose(); for(const id of ['cbt-overlay','cbt-mini','cbt-tip']) document.getElementById(id)?.remove();})()",
       silent: true,
     }).catch(() => {});
     return h;
@@ -684,14 +772,21 @@ async function renderPage(client) {
   // client-new-thread id, pass the visible title so we can still resolve a
   // persisted conversation; only if that also misses is it truly "New".
   const view = await buildViewForThread(info.threadId, info.isNew ? info.activeTitle : null, info.activeTitle);
+  if (client.hudRenderSequence !== sequence) return h;
   if (view.untracked && info.isNew) view.isNew = true;
   view.health = h.state;
   if (!POLL && view.worktreePath) armGitWatch(view.worktreePath); // instant branch updates for this worktree
   if (view.noteKey) armRolloutTail(view.noteKey); // follow the agent's real exec location
+  const rollout = rolloutTails.get(view.noteKey);
+  view.activity = rollout?.activity.snapshot();
+  view.historyLimited = rollout?.historyLimited ?? false;
+  view.plugins = pluginsForHud();
+  view.agents = agentsForHud(view.noteKey);
   const expression = `(function(view){\n${overlaySource}\n})(${JSON.stringify(view)})`;
   try {
     const result = await client.call("Runtime.evaluate", { expression, returnByValue: true, silent: true });
     if (result?.exceptionDetails) console.error(`[inject] payload threw: ${result.exceptionDetails.text}`);
+    else h.hud = result?.result?.value;
   } catch (err) {
     console.error(`[inject] evaluate failed: ${err.message}`);
   }
@@ -801,7 +896,7 @@ async function diagnoseAndExit() {
       threadCount: nodes.length,
       activeThread: raw ? raw.replace(/^local:/, '').replace(/^client-new-thread:/, '') : null,
       overlay: !!document.getElementById('cbt-overlay'),
-      overlayTitle: (document.getElementById('cbt-title')||{}).textContent || null,
+      overlayTitle: document.getElementById('cbt-overlay')?.getAttribute('aria-label') || null,
       observerInstalled: !!window.__cbtObserver,
       bindingInstalled: typeof window.cbtNotify === 'function',
       noteBindingInstalled: typeof window.cbtNote === 'function',
@@ -832,7 +927,7 @@ async function main() {
       try {
         const r = await client.call("Runtime.evaluate", {
           expression:
-            "(()=>{const o=document.getElementById('cbt-overlay');return o?('present title='+(document.getElementById('cbt-title').textContent)+' branch='+(document.getElementById('cbt-branch').textContent)):'no overlay (not main window?)'})()",
+            "(()=>{const o=document.getElementById('cbt-overlay');return o?('present: '+(o.getAttribute('aria-label')||'HUD')):'no overlay (not main window?)'})()",
           returnByValue: true,
         });
         console.error(`[inject] overlay: ${r?.result?.value}`);

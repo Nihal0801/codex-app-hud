@@ -1,82 +1,87 @@
-# codex-app-hud
+# Codex App HUD
 
-A per-conversation **HUD inside the ChatGPT (Codex) macOS app**: context usage, remaining account quota, the conversation's Git worktree and **live branch** (dirty/detached indicators) — plus per-conversation **sticky-note todos**. Rendered over the Chrome DevTools Protocol into the app's own window; the official app is never modified.
+A status bar under the Codex composer in the ChatGPT macOS app. See whether Codex is working, how long the turn has been running, and how much context and quota you have left. Open **Inspect** to see what Codex recorded for the current chat.
 
-<p align="center">
-  <img src="docs/assets/hud-full.png" alt="The HUD living inside the Codex app window (app content blurred)" />
-</p>
-<p align="center">
-  <img src="docs/assets/hud-card.png" width="420" alt="The HUD card: context, quota, worktree, branch, sticky notes" />
-  &nbsp;&nbsp;
-  <img src="docs/assets/hud-mini.png" width="96" alt="Minimized to a corner icon with an open-todo badge" />
-</p>
+![Codex composer with the HUD showing working status, elapsed time, token usage, context, quota, and Git branch](docs/screenshots/composer-hud.png)
 
-> Same technique class as [Codex Dream Skin](https://github.com/Fei-Away/Codex-Dream-Skin): loopback-only CDP injection, signature intact, real interactive DOM (no fake overlay windows). Terminal user? See [codex-hud](https://github.com/fwyc0573/codex-hud) — a tmux HUD for the Codex **CLI**; this project is the HUD for the desktop **app**.
+## What it shows
 
-> **Not affiliated with OpenAI.** This tool drives the app's local debug channel (loopback only); nothing in the app bundle is modified, but OpenAI does not endorse it. Use at your own discretion.
+- **Status bar** — working status, active tool, elapsed time, cumulative tokens, context usage, remaining five-hour and weekly quotas, and live Git branch and worktree.
+- **Activity and Terminal** — recorded tool calls, commands, and available shell output.
+- **Plugins & skills** — recorded plugin calls, skill invocations, and skill file reads.
+- **Subagents** — recorded subagents and their last known status.
+- **Notes and Settings** — add per-chat notes and choose which metrics and panels appear.
 
-**Platform: macOS only** (for now).
+Metrics and activity depend on the local records your Codex version provides. Quota values reflect the latest reported account sample. Hover over the quota to see when it was recorded.
 
-## Features
+## Install on macOS
 
-- **Follows the active conversation** — event-driven (MutationObserver push), switches instantly with the sidebar; title mirrors exactly what the sidebar shows, including renames
-- **Live git** — branch, dirty dot, detached-HEAD badge, read fresh from the resolved worktree (fs.watch on `.git/HEAD`)
-- **Sticky notes** — per-conversation todos on the card: add / edit inline / check off / copy / delete; stored under the stable thread id in `~/.codex-app-hud/notes.json`
-- **Minimize to icon** — the card flies into a draggable corner icon with an open-todo badge; click to expand
-- **Click-to-copy** — worktree path and branch name
-- **Multi-worktree binding** — a conversation whose real work lands in a created worktree can be bound to it (confidence-gated auto-bind, or explicit `--bind`)
-- **Self-diagnosing** — a broken Codex DOM probe degrades to a visible "Tracking unavailable" state plus `~/.codex-app-hud/injector-health.json`, never a crash
-
-## Quick start
-
-Requirements: macOS, the ChatGPT desktop app (Codex), Node ≥ 22. No `npm install` needed for the overlay — the daemon has zero dependencies.
+You need the ChatGPT desktop app in `/Applications`, Git, and Node.js 22 or newer. Finish any active chats before setup. The launch script quits and reopens ChatGPT with a local Chrome DevTools Protocol (CDP) port. Local processes that can reach the port can control the app renderer while it is open.
 
 ```bash
-git clone <this repo> && cd codex-app-hud
+git clone https://github.com/Nihal0801/codex-app-hud.git
+cd codex-app-hud
+./scripts/launch-codex.sh
+node src/injector/inject.mjs
+```
+
+Keep that terminal running, then open a Codex chat. To stop the HUD, press **Ctrl+C** in the terminal, quit ChatGPT, and reopen it normally to close the debug port.
+
+<details>
+<summary>Start automatically at login</summary>
+
+From the cloned repository, run:
+
+```bash
 ./scripts/install-autostart.sh
 ```
 
-That's it — set-and-forget. It installs two per-user LaunchAgents (app launches with the CDP flag at login; daemon kept alive with a watchdog) and relaunches the app once. From then on, use the app completely normally. Remove everything with `./scripts/install-autostart.sh --uninstall`.
+The installer registers two per-user macOS LaunchAgents, relaunches ChatGPT, and starts the HUD in the background. The background process can relaunch ChatGPT if it detects that the debug port has been unavailable for an extended period. Keep the repository at the same path while autostart is enabled.
 
-Manual one-session run, health checks, multi-worktree binding, coexistence with other CDP tools (`--port auto`), and the full architecture are documented in **[src/injector/README.md](src/injector/README.md)**.
+To remove the LaunchAgents, run `./scripts/install-autostart.sh --uninstall`, then quit and reopen ChatGPT normally to close the debug port.
 
-## Layout
+</details>
 
-```
-src/
-  injector/        # the product: CDP daemon (inject.mjs), injected payload
-                   # (overlay.js), multi-worktree binder — zero dependencies
-  shared/          # data layer used by both tracks: session store, git
-                   # snapshot reader, sticky-notes store
-  mcp/             # optional MCP plugin track: tools (init_session,
-                   # get_session_view) + MCP Apps widget (L1 inline)
-scripts/           # user entry points: launch-codex.sh, install-autostart.sh
-tests/             # vitest unit suite (pnpm install + pnpm test)
-docs/              # design docs / spike findings
-```
+## Inspect screenshots
 
-## Two presentation tracks
+![Plugins and skills tab with recorded calls and skill file reads](docs/screenshots/plugins-and-skills.png)
 
-1. **CDP injector (`src/injector/`) — the main track.** Paints the card inside the Codex window. Unofficial (drives the app's debug channel) but robust: it renders into its own DOM element and depends on exactly one Codex selector, which is health-monitored.
-2. **MCP plugin (`src/mcp/`) — optional.** Official plugin surface; renders an inline widget card in the conversation (Codex's PIP `requestDisplayMode` is currently a no-op stub, so inline is the ceiling — see the [design doc](docs/superpowers/specs/2026-08-28-codex-pip-session-metadata-design.md)). Register via `.mcp.json` if you want the `init_session` / `get_session_view` tools; the overlay does not need it.
+<details>
+<summary>Activity, Terminal, and status bar</summary>
+
+**Activity**
+
+![Activity tab with recorded shell and tool calls](docs/screenshots/activity.png)
+
+**Terminal**
+
+![Terminal tab with recorded commands](docs/screenshots/terminal.png)
+
+**Active tool and compact status bar**
+
+![HUD showing the active exec tool](docs/screenshots/working-tool.png)
+
+![Close-up of the compact HUD status bar](docs/screenshots/status-bar.png)
+
+</details>
+
+## Compatibility and data
+
+This is an unofficial macOS add-on. It uses the desktop app's local debug interface and leaves the app bundle intact. Desktop app updates can change the composer layout or local data format that the overlay relies on.
+
+The overlay reads local Codex session records and displays excerpts from commands and outputs in Inspect. Notes and diagnostics are stored in `~/.codex-app-hud/`. Review what Inspect displays before screen sharing. Check the HUD with `node src/injector/inject.mjs --health`. See the [injector documentation](src/injector/README.md) for more diagnostics and configuration.
+
+## Codex plugin
+
+The composer overlay currently installs through the macOS scripts above. OpenAI's [plugin architecture](https://developers.openai.com/plugins/concepts/plugins) documents skills, MCP tools, and MCP-hosted interfaces. It does not document a composer extension point. The upstream MCP widget in `src/mcp/` is an inline experiment and can serve as a starting point for a future Codex companion plugin.
 
 ## Development
 
 ```bash
-pnpm install        # only needed for tests / the MCP track
-pnpm test           # vitest unit suite
-pnpm overlay        # run the daemon in the foreground (port 9223)
-pnpm overlay:health # last health status; exit 1 if the DOM probe broke
+pnpm install --frozen-lockfile
+pnpm test
 ```
 
-Data lives in `~/.codex-app-hud/` (`sessions.json`, `notes.json`, `injector-health.json`; override the store path with `CODEX_APP_HUD_DATA`).
+## Credits
 
-## Security & caveats
-
-- The debug port is **loopback-only**, but any local process can reach it while the app runs flagged — quit the app (or uninstall autostart) when you don't want that.
-- Unofficial / ToS grey area: nothing in the app bundle is modified and its signature stays intact, but OpenAI does not endorse driving the app's debug channel.
-- A Codex update can change the sidebar DOM or the state db schema; the overlay degrades visibly instead of crashing, and `pnpm overlay:health` tells you what broke.
-
-## License
-
-[MIT](LICENSE)
+This fork builds on the MIT-licensed [sxy-kumako/codex-app-hud](https://github.com/sxy-kumako/codex-app-hud) by xiongji. The original copyright notice is included in [LICENSE](LICENSE).

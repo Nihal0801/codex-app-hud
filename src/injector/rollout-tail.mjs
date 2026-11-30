@@ -82,10 +82,11 @@ export class RolloutTailer {
   // onCwd(path) fires when the latest valid exec cwd changes.
   // onTokens(info) fires when the latest token_count info changes.
   // isValidCwd(path) filters candidates (e.g. "has a .git"); default: exists.
-  constructor(path, { onCwd, onTokens, isValidCwd } = {}) {
+  constructor(path, { onCwd, onTokens, onLines, isValidCwd } = {}) {
     this.path = path;
     this.onCwd = onCwd ?? (() => {});
     this.onTokens = onTokens ?? (() => {});
+    this.onLines = onLines;
     this.isValidCwd = isValidCwd ?? ((p) => existsSync(p));
     this.offset = 0;
     this.partial = "";
@@ -125,6 +126,13 @@ export class RolloutTailer {
       if (cwd) this.#emitCwd(cwd);
       if (tokens) this.#emitTokens(tokens);
     }
+    if (size && this.onLines) {
+      const from = Math.max(0, size - MAX_COLD_BYTES);
+      const lines = this.#readRange(from, size).split("\n");
+      if (from) lines.shift();
+      this.partial = lines.pop() ?? "";
+      this.onLines(lines, { historyLimited: from > 0 });
+    }
     this.offset = size;
     try {
       this.watcher = watch(this.path, () => {
@@ -161,6 +169,7 @@ export class RolloutTailer {
     }
     if (latestCwd) this.#emitCwd(latestCwd);
     if (latestTokens) this.#emitTokens(latestTokens);
+    if (lines.length) this.onLines?.(lines);
   }
 
   stop() {

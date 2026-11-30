@@ -1,9 +1,9 @@
 {
   "name": "codex-app-hud",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Per-conversation session card (worktree, live git branch, sticky-note todos) rendered inside the ChatGPT (Codex) macOS app via CDP injection",
+  "description": "Composer status bar and chat activity inspector for Codex in the ChatGPT macOS app",
   "license": "MIT",
   "engines": {
     "node": ">=22"

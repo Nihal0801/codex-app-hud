@@ -4,6 +4,16 @@ A status bar under the Codex composer in the ChatGPT macOS app. See whether Code
 
 ## Latest design preview
 
+The HUD shows completed and active turns, with separate meters for context, five-hour quota, and weekly quota.
+
+![Completed Codex turn with elapsed time, tokens, context, quota meters, and Git branch](docs/screenshots/hud-status-bar-completed.png)
+
+![Compact composer status bar with separate meters for context, five-hour quota, and weekly quota](docs/screenshots/hud-status-bar-compact-meters.png)
+
+![Command Center under the composer with compact meters, turn metrics, and remaining usage](docs/screenshots/command-center-compact-meters.png)
+
+## Earlier design preview
+
 ![Refreshed HUD status bar with tool activity, elapsed time, tokens, context, quota, and Git branch](docs/screenshots/latest-hud-status-bar.png)
 
 ![Refreshed Command Center with connection status, activity metrics, and remaining usage](docs/screenshots/latest-command-center.png)

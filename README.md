@@ -4,6 +4,16 @@ A status bar under the Codex composer in the ChatGPT macOS app. See whether Code
 
 ## Latest design preview
 
+The Usage tab breaks down last-turn and conversation tokens, including cached input, reasoning, and quota.
+
+![Command Center Usage tab with last-turn and conversation token totals, cache hit rate, context usage, and account quota](docs/screenshots/command-center-usage.png)
+
+![Command Center overview after a completed turn, showing duration, activity metrics, and remaining quota](docs/screenshots/command-center-completed-overview.png)
+
+![Completed-turn status bar with elapsed time, tokens, and separate context and quota meters](docs/screenshots/hud-status-bar-quota-meters.png)
+
+### Compact HUD and Command Center
+
 The HUD shows completed and active turns, with separate meters for context, five-hour quota, and weekly quota.
 
 ![Completed Codex turn with elapsed time, tokens, context, quota meters, and Git branch](docs/screenshots/hud-status-bar-completed.png)

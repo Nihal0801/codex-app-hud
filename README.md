@@ -2,6 +2,12 @@
 
 A status bar under the Codex composer in the ChatGPT macOS app. See whether Codex is working, how long the turn has been running, and how much context and quota you have left. Open **Inspect** to see what Codex recorded for the current chat.
 
+## Latest design preview
+
+![Refreshed HUD status bar with tool activity, elapsed time, tokens, context, quota, and Git branch](docs/screenshots/latest-hud-status-bar.png)
+
+![Refreshed Command Center with connection status, activity metrics, and remaining usage](docs/screenshots/latest-command-center.png)
+
 ## Command Center
 
 ![Command Center overview showing a running turn, context usage, tool calls, commands, subagents, files, and failures](docs/screenshots/command-center-overview.png)

@@ -12,27 +12,41 @@ The Usage tab breaks down last-turn and conversation tokens, including cached in
 
 ![Completed-turn status bar with elapsed time, tokens, and separate context and quota meters](docs/screenshots/hud-status-bar-quota-meters.png)
 
+## Earlier screenshots
+
+<details>
+<summary>View earlier screenshots (13)</summary>
+
+Select a thumbnail to open the full-size screenshot.
+
 ### Compact HUD and Command Center
 
-The HUD shows completed and active turns, with separate meters for context, five-hour quota, and weekly quota.
+| Status bar | Command Center |
+| --- | --- |
+| [![Compact status bar with separate context and quota meters](docs/screenshots/hud-status-bar-compact-meters.png)](docs/screenshots/hud-status-bar-compact-meters.png) | [![Command Center with compact meters and remaining quota](docs/screenshots/command-center-compact-meters.png)](docs/screenshots/command-center-compact-meters.png) |
+| [![Completed turn with elapsed time, tokens, and quota meters](docs/screenshots/hud-status-bar-completed.png)](docs/screenshots/hud-status-bar-completed.png) | |
 
-![Completed Codex turn with elapsed time, tokens, context, quota meters, and Git branch](docs/screenshots/hud-status-bar-completed.png)
+### Earlier design preview
 
-![Compact composer status bar with separate meters for context, five-hour quota, and weekly quota](docs/screenshots/hud-status-bar-compact-meters.png)
+| Status bar | Command Center |
+| --- | --- |
+| [![Refreshed status bar with tool activity, tokens, quota, and Git branch](docs/screenshots/latest-hud-status-bar.png)](docs/screenshots/latest-hud-status-bar.png) | [![Refreshed Command Center with connection status and activity metrics](docs/screenshots/latest-command-center.png)](docs/screenshots/latest-command-center.png) |
 
-![Command Center under the composer with compact meters, turn metrics, and remaining usage](docs/screenshots/command-center-compact-meters.png)
+### Command Center
 
-## Earlier design preview
+| Status bar | Overview |
+| --- | --- |
+| [![Compact HUD from the first Command Center preview](docs/screenshots/command-center-status-bar.png)](docs/screenshots/command-center-status-bar.png) | [![First Command Center overview with running-turn metrics](docs/screenshots/command-center-overview.png)](docs/screenshots/command-center-overview.png) |
 
-![Refreshed HUD status bar with tool activity, elapsed time, tokens, context, quota, and Git branch](docs/screenshots/latest-hud-status-bar.png)
+### Screenshots from v0.2.0
 
-![Refreshed Command Center with connection status, activity metrics, and remaining usage](docs/screenshots/latest-command-center.png)
+| HUD and Inspect views | |
+| --- | --- |
+| [![Composer with working status, elapsed time, tokens, and quota](docs/screenshots/composer-hud.png)](docs/screenshots/composer-hud.png) | [![Plugins and skills tab with recorded calls and skill file reads](docs/screenshots/plugins-and-skills.png)](docs/screenshots/plugins-and-skills.png) |
+| [![Activity tab with recorded shell and tool calls](docs/screenshots/activity.png)](docs/screenshots/activity.png) | [![Terminal tab with recorded commands](docs/screenshots/terminal.png)](docs/screenshots/terminal.png) |
+| [![HUD showing the active exec tool](docs/screenshots/working-tool.png)](docs/screenshots/working-tool.png) | [![Close-up of the compact HUD status bar](docs/screenshots/status-bar.png)](docs/screenshots/status-bar.png) |
 
-## Command Center
-
-![Command Center overview showing a running turn, context usage, tool calls, commands, subagents, files, and failures](docs/screenshots/command-center-overview.png)
-
-![Compact HUD showing a running turn, elapsed time, tokens, context, remaining quota, and Git branch](docs/screenshots/command-center-status-bar.png)
+</details>
 
 ## What it shows
 
@@ -69,33 +83,6 @@ From the cloned repository, run:
 The installer registers two per-user macOS LaunchAgents, relaunches ChatGPT, and starts the HUD in the background. The background process can relaunch ChatGPT if it detects that the debug port has been unavailable for an extended period. Keep the repository at the same path while autostart is enabled.
 
 To remove the LaunchAgents, run `./scripts/install-autostart.sh --uninstall`, then quit and reopen ChatGPT normally to close the debug port.
-
-</details>
-
-## Screenshots from v0.2.0
-
-<details>
-<summary>Composer, Plugins &amp; skills, Activity, Terminal, and status bar</summary>
-
-![Codex composer with the HUD showing working status, elapsed time, token usage, context, quota, and Git branch](docs/screenshots/composer-hud.png)
-
-**Plugins & skills**
-
-![Plugins and skills tab with recorded calls and skill file reads](docs/screenshots/plugins-and-skills.png)
-
-**Activity**
-
-![Activity tab with recorded shell and tool calls](docs/screenshots/activity.png)
-
-**Terminal**
-
-![Terminal tab with recorded commands](docs/screenshots/terminal.png)
-
-**Active tool and compact status bar**
-
-![HUD showing the active exec tool](docs/screenshots/working-tool.png)
-
-![Close-up of the compact HUD status bar](docs/screenshots/status-bar.png)
 
 </details>
 
